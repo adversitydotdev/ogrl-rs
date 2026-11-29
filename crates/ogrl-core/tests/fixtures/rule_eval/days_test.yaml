@@ -1,0 +1,12 @@
+type: test
+id: test--com.acme.rotation
+spec_version: "0.1.0"
+created: "2026-11-21T00:00:00Z"
+modified: "2026-11-21T00:00:00Z"
+name: Rotation window
+control_ref: control--ogrl-ac-01
+method: automated
+run:
+  runner: rule
+  source: dev.adversity.okta/users@1
+  assert: observed - timestamp(item.rotated) <= days(params.rotation_period)
