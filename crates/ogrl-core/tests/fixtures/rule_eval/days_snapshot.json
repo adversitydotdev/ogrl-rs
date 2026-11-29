@@ -1,0 +1,9 @@
+{
+  "source": "dev.adversity.okta/users@1",
+  "collected": "2026-11-21T00:00:00Z",
+  "complete": true,
+  "items": [
+    { "id": "a", "rotated": "2026-10-01T00:00:00Z" },
+    { "id": "b", "rotated": "2026-01-01T00:00:00Z" }
+  ]
+}

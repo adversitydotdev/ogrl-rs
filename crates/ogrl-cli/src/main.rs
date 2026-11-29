@@ -17,6 +17,7 @@ use ogrl_core::constraints::{Diagnostic, Severity, StorageOrigin, check_graph_pa
 use ogrl_core::graph::Graph;
 use ogrl_core::merge::{merge_bundles as merge_bundle_paths, write_merge_output};
 use ogrl_core::model::{OgrlObject, Responsibility, SPEC_VERSION};
+use ogrl_core::rules::{self, RuleLoadError, RuleOutcomeKind};
 use ogrl_core::status::{self, compare_revisions};
 use ogrl_core::time::{format_timestamp, parse_timestamp};
 use ogrl_core::yaml::{self, ParseOptions};
@@ -121,6 +122,11 @@ enum Commands {
         #[command(subcommand)]
         view: RenderCommands,
     },
+    /// Evaluate RFC 0001 section 7.6 `rule` tests against snapshots.
+    Rule {
+        #[command(subcommand)]
+        action: RuleCommands,
+    },
 }
 
 #[derive(Subcommand)]
@@ -214,6 +220,35 @@ enum BundleCommands {
         /// Optional standard-library directory or bundle; provider `library` pins must match it.
         #[arg(long)]
         library: Option<PathBuf>,
+    },
+}
+
+#[derive(Subcommand)]
+enum RuleCommands {
+    /// Evaluate a rule test YAML file against an OGRL snapshot JSON document.
+    ///
+    /// `observed` is taken from the snapshot's `collected` timestamp. The evaluator is pure:
+    /// no clock and no I/O beyond reading the inputs.
+    ///
+    /// Portable rules cannot call CEL `split` (RFC 0001 section 7.6). Use
+    /// `(\",\" + p + \",\").contains(\",\" + x + \",\")` for comma-separated parameters until
+    /// adversitydotdev/ogrl-rfcs#18 lands.
+    Eval {
+        /// Rule test object (`type: test` with `run.runner: rule`).
+        #[arg(long)]
+        test: PathBuf,
+        /// Snapshot (`application/vnd.ogrl.snapshot+json`) with an `items` array.
+        #[arg(long)]
+        snapshot: PathBuf,
+        /// Control parameter bindings (`name=value`, repeat for each).
+        #[arg(long = "params")]
+        params: Vec<String>,
+        /// Optional library directory (reserved for future parameter resolution).
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Output format.
+        #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
+        format: OutputFormat,
     },
 }
 
@@ -373,6 +408,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             format,
         } => cmd_diff(&before, &after, org.as_deref(), at.as_deref(), format),
         Commands::Render { view } => cmd_render(view),
+        Commands::Rule { action } => cmd_rule(action),
     }
 }
 
@@ -926,6 +962,98 @@ fn cmd_bundle(action: BundleCommands) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+// --- rule eval --------------------------------------------------------------
+
+fn cmd_rule(action: RuleCommands) -> Result<ExitCode, String> {
+    match action {
+        RuleCommands::Eval {
+            test,
+            snapshot,
+            params,
+            library: _,
+            format,
+        } => cmd_rule_eval(&test, &snapshot, &params, format),
+    }
+}
+
+fn parse_params(values: &[String]) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let mut out = std::collections::BTreeMap::new();
+    for raw in values {
+        let Some((key, value)) = raw.split_once('=') else {
+            return Err(format!("params must be name=value, not {raw:?}"));
+        };
+        if key.is_empty() {
+            return Err("params key must not be empty".into());
+        }
+        out.insert(key.to_string(), value.to_string());
+    }
+    Ok(out)
+}
+
+fn cmd_rule_eval(
+    test_path: &Path,
+    snapshot_path: &Path,
+    param_args: &[String],
+    format: OutputFormat,
+) -> Result<ExitCode, String> {
+    let opts = ParseOptions::default();
+    let test_body =
+        fs::read_to_string(test_path).map_err(|e| format!("{}: {e}", test_path.display()))?;
+    let (val, _) = yaml::parse_yaml_with_spans(&test_body, opts)
+        .map_err(|errs| format!("{}: {errs:?}", test_path.display()))?;
+    let obj = OgrlObject::from_value(val).map_err(|e| format!("{}: {e}", test_path.display()))?;
+    let OgrlObject::Test(test) = obj else {
+        return Err(format!("{} must be a test object", test_path.display()));
+    };
+    let run = test
+        .run
+        .as_ref()
+        .ok_or_else(|| format!("{} has no run block", test_path.display()))?;
+    if run.runner != "rule" {
+        return Err(format!(
+            "{}: run.runner must be rule, not {}",
+            test_path.display(),
+            run.runner
+        ));
+    }
+
+    let snapshot_body = fs::read_to_string(snapshot_path)
+        .map_err(|e| format!("{}: {e}", snapshot_path.display()))?;
+    let document: Value = serde_json::from_str(&snapshot_body)
+        .map_err(|e| format!("{}: {e}", snapshot_path.display()))?;
+    let snapshot = rules::parse_snapshot(&document)
+        .map_err(|e: RuleLoadError| format!("{}: {e}", snapshot_path.display()))?;
+    let params = parse_params(param_args)?;
+    let outcome = rules::evaluate_rule(run, &snapshot.items, &params, snapshot.collected);
+
+    match format {
+        OutputFormat::Json => {
+            println!("{}", serde_json::to_string_pretty(&outcome).unwrap());
+        }
+        OutputFormat::Text => {
+            println!("outcome: {:?}", outcome.outcome);
+            println!("summary: {}", outcome.summary);
+            println!("selected: {}", outcome.selected);
+            if !outcome.subjects.is_empty() {
+                println!("failing items:");
+                for s in &outcome.subjects {
+                    let ext = s
+                        .external_id
+                        .as_deref()
+                        .map(|id| format!(" ({id})"))
+                        .unwrap_or_default();
+                    println!("  - {} {}{}", s.kind, s.name, ext);
+                }
+            }
+        }
+    }
+
+    Ok(match outcome.outcome {
+        RuleOutcomeKind::Pass => ExitCode::SUCCESS,
+        RuleOutcomeKind::Fail | RuleOutcomeKind::Error => ExitCode::FAILURE,
+    })
 }
 
 // --- eval -------------------------------------------------------------------

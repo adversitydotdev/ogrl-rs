@@ -21,6 +21,7 @@ repository = "https://github.com/adversitydotdev/ogrl-rs"
 description = "High-performance Rust parser, linter, formatter, evaluator, and OSCAL bridge for OGRL (Open Governance Reference Language)."
 
 [workspace.dependencies]
+cel = { version = "0.16.1", features = ["chrono", "regex", "json"] }
 chrono = { version = "0.4", features = ["serde"] }
 clap = { version = "4", features = ["derive"] }
 csv = "1"

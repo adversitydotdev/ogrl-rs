@@ -1,0 +1,12 @@
+type: test
+id: test--com.acme.uniqueness
+spec_version: "0.1.0"
+created: "2026-11-21T00:00:00Z"
+modified: "2026-11-21T00:00:00Z"
+name: Uniqueness (RFC example)
+control_ref: control--ogrl-ac-01
+method: automated
+run:
+  runner: rule
+  source: dev.adversity.okta/users@1
+  aggregate: items.map(u, u.e.lowerAscii()).duplicates().size() == 0
