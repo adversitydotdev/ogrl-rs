@@ -10,8 +10,8 @@ use uuid::Uuid;
 use ogrl_core::graph::Graph;
 use ogrl_core::ids;
 use ogrl_core::model::{
-    Determination, Framework, Implementation, ImplementationStatus, Mapping, Program, Requirement,
-    Responsibility, Risk, RiskStatus,
+    Determination, Framework, Implementation, ImplementationOrigin, ImplementationStatus, Mapping,
+    Program, Requirement, Responsibility, Risk, RiskStatus,
 };
 use ogrl_core::parameters::{requirement_parameter_keys, requirement_value};
 use ogrl_core::time::format_timestamp;
@@ -50,10 +50,22 @@ fn uid(parts: &[&str]) -> String {
     Uuid::new_v5(&NAMESPACE, joined.as_bytes()).to_string()
 }
 
-fn origination(r: Responsibility) -> &'static str {
-    match r {
-        Responsibility::Provider | Responsibility::Subservice => "inherited",
+/// FedRAMP `control-origination` for rendered component implementations (RFC 0002 section 9).
+pub fn control_origination(
+    origin: Option<ImplementationOrigin>,
+    responsibility: Responsibility,
+) -> &'static str {
+    if origin == Some(ImplementationOrigin::Provider) {
+        return match responsibility {
+            Responsibility::Provider | Responsibility::Subservice => "inherited",
+            Responsibility::Shared => "shared",
+            Responsibility::Customer => "customer-configured",
+        };
+    }
+    match responsibility {
+        Responsibility::Provider => "sp-system",
         Responsibility::Shared => "shared",
+        Responsibility::Subservice => "inherited",
         Responsibility::Customer => "customer-configured",
     }
 }
@@ -578,7 +590,7 @@ impl<'a> Package<'a> {
                         "description": description,
                         "props": [{
                             "name": "control-origination",
-                            "value": origination(imp.responsibility),
+                            "value": control_origination(imp.origin, imp.responsibility),
                         }],
                     }));
                 }
@@ -893,4 +905,61 @@ pub fn render_oscal_package(
         }
     }
     Ok(files)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::control_origination;
+    use ogrl_core::model::{ImplementationOrigin, Responsibility};
+
+    #[test]
+    fn organization_provider_origination_is_sp_system() {
+        assert_eq!(
+            control_origination(
+                Some(ImplementationOrigin::Organization),
+                Responsibility::Provider
+            ),
+            "sp-system"
+        );
+        assert_eq!(
+            control_origination(None, Responsibility::Provider),
+            "sp-system"
+        );
+    }
+
+    #[test]
+    fn provider_bundle_provider_still_inherited() {
+        assert_eq!(
+            control_origination(
+                Some(ImplementationOrigin::Provider),
+                Responsibility::Provider
+            ),
+            "inherited"
+        );
+    }
+
+    #[test]
+    fn organization_origination_table() {
+        assert_eq!(
+            control_origination(
+                Some(ImplementationOrigin::Organization),
+                Responsibility::Shared
+            ),
+            "shared"
+        );
+        assert_eq!(
+            control_origination(
+                Some(ImplementationOrigin::Organization),
+                Responsibility::Subservice
+            ),
+            "inherited"
+        );
+        assert_eq!(
+            control_origination(
+                Some(ImplementationOrigin::Organization),
+                Responsibility::Customer
+            ),
+            "customer-configured"
+        );
+    }
 }
