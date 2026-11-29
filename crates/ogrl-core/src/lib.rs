@@ -6,6 +6,7 @@ pub mod canonical;
 pub mod constraints;
 pub mod graph;
 pub mod ids;
+pub mod merge;
 pub mod model;
 pub mod parameters;
 pub mod status;
@@ -15,6 +16,7 @@ pub mod yaml;
 pub use bundle::{BundleManifest, LoadedBundle, LoadedObject};
 pub use constraints::{Diagnostic, Severity, StorageOrigin, Violation};
 pub use graph::Graph;
+pub use merge::{MergeError, MergeInputStats, MergeReport, merge_bundles, write_merge_output};
 pub use model::{
     ObjectType, OgrlObject, SPEC_VERSION, readable_spec_version, readable_spec_version_label,
     spec_is_0_2,
