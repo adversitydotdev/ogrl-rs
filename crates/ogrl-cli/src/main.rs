@@ -20,10 +20,10 @@ use ogrl_core::status::{self, compare_revisions};
 use ogrl_core::time::{format_timestamp, parse_timestamp};
 use ogrl_core::yaml::{self, ParseOptions};
 use ogrl_oscal::{
-    ImportOptions, SP800_171A_CSV_URL, import_catalog_bytes, import_component_definition,
-    index_only, nist_catalogs, render_oscal_package, render_ssp, sp800_171a_csv_to_oscal,
-    sp800_171r2_options, sp800_171r2_source, verify_sp800_171a_csv, write_library_bundle,
-    write_library_output,
+    ImportOptions, SP800_171A_CSV_URL, build_srm_table, import_catalog_bytes,
+    import_component_definition, index_only, nist_catalogs, render_oscal_package, render_srm_bytes,
+    render_ssp, sp800_171a_csv_to_oscal, sp800_171r2_options, sp800_171r2_source,
+    verify_sp800_171a_csv, write_library_bundle, write_library_output,
 };
 
 #[derive(Parser)]
@@ -208,15 +208,21 @@ enum BundleCommands {
 enum RenderCommands {
     /// Render the 6-document OSCAL 1.2.3 package (profile, ssp, mapping-collection, component-definition, assessment-results, poam).
     Oscal {
+        /// Organization repository directory or exchange bundle (programs, systems, implementations).
         path: PathBuf,
+        /// Standard-library directory when it is not already under `path`.
         #[arg(long)]
         library: Option<PathBuf>,
+        /// Program ID to render (required when the graph contains more than one program).
         #[arg(long)]
         program: Option<String>,
+        /// Framework ID for the OSCAL profile and SSP (for example `framework--nist-sp-800-53-r5`).
         #[arg(long)]
         framework: String,
+        /// Output directory for rendered OSCAL documents.
         #[arg(long)]
         out: PathBuf,
+        /// RFC 3339 evaluation timestamp; defaults to current UTC time (§8 freshness).
         #[arg(long)]
         at: Option<String>,
         /// Also emit OSCAL 1.2.3 `.xml` files alongside `.json` (RFC 0002 §9).
@@ -225,16 +231,47 @@ enum RenderCommands {
     },
     /// Render a narrative System Security Plan (`ssp.md` and `ssp.json`).
     Ssp {
+        /// Organization repository directory or exchange bundle containing the program.
         path: PathBuf,
+        /// Standard-library directory when it is not already under `path`.
         #[arg(long)]
         library: Option<PathBuf>,
+        /// Program ID to render (required when the graph contains more than one program).
         #[arg(long)]
         program: Option<String>,
+        /// Output directory for `ssp.md` and `ssp.json`.
         #[arg(long)]
         out: PathBuf,
+        /// RFC 3339 evaluation timestamp; defaults to current UTC time (§8 freshness).
         #[arg(long)]
         at: Option<String>,
     },
+    /// Render a shared / customer responsibility matrix (CSV or Markdown).
+    Srm {
+        /// Organization repository directory or exchange bundle (include provider bundles in the graph).
+        path: PathBuf,
+        /// Standard-library directory when it is not already under `path`.
+        #[arg(long)]
+        library: Option<PathBuf>,
+        /// Program ID to render (required when the graph contains more than one program).
+        #[arg(long)]
+        program: Option<String>,
+        /// Output file path for the matrix (`srm.csv` or `srm.md`).
+        #[arg(long)]
+        out: PathBuf,
+        /// RFC 3339 evaluation timestamp; defaults to current UTC time (§8 freshness).
+        #[arg(long)]
+        at: Option<String>,
+        /// Output format (defaults to `md`).
+        #[arg(long, value_enum, default_value_t = SrmFormat::Md)]
+        format: SrmFormat,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum SrmFormat {
+    Csv,
+    Md,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -1118,6 +1155,33 @@ fn cmd_render(view: RenderCommands) -> Result<ExitCode, String> {
             println!(
                 "rendered {} SSP file(s) into {}",
                 files.len(),
+                out.display()
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        RenderCommands::Srm {
+            path,
+            library,
+            program,
+            out,
+            at,
+            format,
+        } => {
+            let graph = load_combined_graph(&path, library.as_deref())?;
+            let prog = resolve_program(&graph, program.as_deref())?;
+            let instant = resolve_at(at.as_deref())?;
+            let table = build_srm_table(&graph, prog, instant);
+            let markdown = matches!(format, SrmFormat::Md);
+            let bytes = render_srm_bytes(&table, markdown);
+            if let Some(parent) = out.parent() {
+                if !parent.as_os_str().is_empty() {
+                    fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+                }
+            }
+            fs::write(&out, &bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+            println!(
+                "rendered {} SRM row(s) to {}",
+                table.rows.len(),
                 out.display()
             );
             Ok(ExitCode::SUCCESS)

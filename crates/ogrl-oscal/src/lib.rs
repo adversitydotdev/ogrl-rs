@@ -5,6 +5,7 @@ pub mod component;
 pub mod nist;
 pub mod nist171r2;
 pub mod render;
+pub mod srm;
 pub mod ssp;
 pub mod walk;
 pub mod xml;
@@ -20,4 +21,5 @@ pub use nist171r2::{
     verify_sp800_171a_csv,
 };
 pub use render::{RenderError, RenderedFile, oscal_control_id, render_oscal_package};
+pub use srm::{SrmTable, build_srm_table, render_srm_bytes, render_srm_csv, render_srm_markdown};
 pub use ssp::render_ssp;
