@@ -14,6 +14,7 @@ use ogrl_core::model::{
     Program, Requirement, Responsibility, Risk, RiskStatus,
 };
 use ogrl_core::parameters::{requirement_parameter_keys, requirement_value};
+use ogrl_core::sprs::{self, PoamItem, SprsReport, cmmc_props_for_item};
 use ogrl_core::time::format_timestamp;
 
 use crate::walk::{ControlEntry, Walk, walk};
@@ -168,6 +169,56 @@ impl<'a> Package<'a> {
 
     fn entry(&self, control_id: &str) -> &ControlEntry<'a> {
         &self.w.controls[self.controls_by_id[control_id]]
+    }
+
+    fn primary_poam_item<'b>(
+        &self,
+        by_requirement: &HashMap<&str, &'b PoamItem>,
+        control_ids: &[&str],
+    ) -> Option<&'b PoamItem> {
+        let mut chosen: Option<&PoamItem> = None;
+        for control_id in control_ids {
+            for mapping in self.w.graph.mappings_by_source(control_id) {
+                let target = mapping
+                    .target_ref
+                    .split('#')
+                    .next()
+                    .unwrap_or(mapping.target_ref.as_str());
+                let Some(item) = by_requirement.get(target) else {
+                    continue;
+                };
+                match chosen {
+                    None => chosen = Some(item),
+                    Some(c) if !c.eligible && item.eligible => {}
+                    Some(c) if c.eligible && !item.eligible => chosen = Some(item),
+                    Some(_) => {}
+                }
+            }
+        }
+        chosen
+    }
+
+    fn push_poam_item(
+        &self,
+        items: &mut Vec<Value>,
+        mut item: Map<String, Value>,
+        control_ids: &[&str],
+        sprs: Option<&SprsReport>,
+    ) {
+        if let Some(report) = sprs {
+            let by_req = sprs::poam_item_by_requirement(report);
+            if let Some(poam_item) = self.primary_poam_item(&by_req, control_ids) {
+                let mut props: Vec<Value> = item
+                    .remove("props")
+                    .and_then(|v| v.as_array().cloned())
+                    .unwrap_or_default();
+                props.extend(cmmc_props_for_item(poam_item));
+                if !props.is_empty() {
+                    item.insert("props".into(), Value::Array(props));
+                }
+            }
+        }
+        items.push(Value::Object(item));
     }
 
     fn implementations_by_control(&self) -> HashMap<String, &'a Implementation> {
@@ -725,6 +776,7 @@ impl<'a> Package<'a> {
     fn poam(&self) -> Value {
         let mut items = Vec::new();
         let mut risks = Vec::new();
+        let sprs_report = sprs::compute(self.w.graph, self.w.program, self.w.evaluator.at).ok();
         let mapped: HashSet<&str> = self
             .in_scope
             .values()
@@ -748,12 +800,22 @@ impl<'a> Package<'a> {
                 continue;
             }
             risks.push(self.render_risk(risk));
-            items.push(json!({
-                "uuid": uid(&["poam-risk", &risk.id]),
-                "title": risk.name,
-                "description": risk.statement,
-                "related-risks": [{"risk-uuid": uid(&["risk", &risk.id])}],
-            }));
+            let controls: Vec<&str> = risk
+                .control_refs
+                .as_deref()
+                .unwrap_or(&[])
+                .iter()
+                .map(String::as_str)
+                .collect();
+            let mut item = Map::new();
+            item.insert("uuid".into(), Value::String(uid(&["poam-risk", &risk.id])));
+            item.insert("title".into(), Value::String(risk.name.clone()));
+            item.insert("description".into(), Value::String(risk.statement.clone()));
+            item.insert(
+                "related-risks".into(),
+                json!([{"risk-uuid": uid(&["risk", &risk.id])}]),
+            );
+            self.push_poam_item(&mut items, item, &controls, sprs_report.as_ref());
         }
 
         let in_scope_impls: HashSet<&str> = self
@@ -766,16 +828,41 @@ impl<'a> Package<'a> {
             if in_scope_impls.contains(exc.implementation_ref.as_str())
                 && exc.expires >= self.w.evaluator.date
             {
-                items.push(json!({
-                    "uuid": uid(&["poam-exception", &exc.id]),
-                    "title": format!("Exception {}", exc.id),
-                    "description": format!("{} Expires {}.", exc.justification.trim(), exc.expires),
-                }));
+                let control_id = self
+                    .w
+                    .graph
+                    .implementation(&exc.implementation_ref)
+                    .and_then(|i| i.control_ref.as_deref());
+                let controls: Vec<&str> = control_id.into_iter().collect();
+                let mut item = Map::new();
+                item.insert(
+                    "uuid".into(),
+                    Value::String(uid(&["poam-exception", &exc.id])),
+                );
+                item.insert(
+                    "title".into(),
+                    Value::String(format!("Exception {}", exc.id)),
+                );
+                item.insert(
+                    "description".into(),
+                    Value::String(format!(
+                        "{} Expires {}.",
+                        exc.justification.trim(),
+                        exc.expires
+                    )),
+                );
+                self.push_poam_item(&mut items, item, &controls, sprs_report.as_ref());
             }
         }
 
         for f in &self.w.findings {
             if f.determination == Determination::NotSatisfied {
+                let control_id = f
+                    .objective_ref
+                    .split('#')
+                    .next()
+                    .unwrap_or(f.objective_ref.as_str());
+                let controls = vec![control_id];
                 let mut item = Map::new();
                 item.insert("uuid".into(), Value::String(uid(&["poam-finding", &f.id])));
                 item.insert("title".into(), Value::String(f.name.clone()));
@@ -790,7 +877,7 @@ impl<'a> Package<'a> {
                         json!([{"risk-uuid": uid(&["risk", rref])}]),
                     );
                 }
-                items.push(Value::Object(item));
+                self.push_poam_item(&mut items, item, &controls, sprs_report.as_ref());
             }
         }
 

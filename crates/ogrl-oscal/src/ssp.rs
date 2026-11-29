@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use ogrl_core::graph::Graph;
 use ogrl_core::model::{OgrlObject, Program};
+use ogrl_core::sprs::{self, format_eligibility_summary};
 use ogrl_core::time::format_timestamp;
 
 use crate::render::RenderedFile;
@@ -27,6 +28,15 @@ pub fn render_ssp(graph: &Graph, program: &Program, at: DateTime<Utc>) -> Vec<Re
         format_timestamp(&w.evaluator.at)
     ));
     lines.push(String::new());
+
+    let sprs_report = sprs::compute(graph, program, at).ok();
+
+    if let Some(report) = &sprs_report {
+        lines.push("## CMMC SPRS".into());
+        lines.push(String::new());
+        lines.push(format_eligibility_summary(report));
+        lines.push(String::new());
+    }
 
     if let Some(sys) = w.system {
         lines.push("## System".into());
@@ -200,7 +210,7 @@ pub fn render_ssp(graph: &Graph, program: &Program, at: DateTime<Utc>) -> Vec<Re
         })
         .collect();
 
-    let data = json!({
+    let mut data = json!({
         "program_id": program.id,
         "at": format_timestamp(&w.evaluator.at),
         "system": w.system.map(|s| OgrlObject::System(s.clone()).to_json_value()),
@@ -210,6 +220,9 @@ pub fn render_ssp(graph: &Graph, program: &Program, at: DateTime<Utc>) -> Vec<Re
         "procedures": w.procedures.iter().map(|p| OgrlObject::Procedure((*p).clone()).to_json_value()).collect::<Vec<_>>(),
         "risks": w.risks.iter().map(|r| OgrlObject::Risk((*r).clone()).to_json_value()).collect::<Vec<_>>(),
     });
+    if let Some(report) = &sprs_report {
+        data["sprs"] = serde_json::to_value(report).unwrap_or(Value::Null);
+    }
 
     vec![
         RenderedFile {

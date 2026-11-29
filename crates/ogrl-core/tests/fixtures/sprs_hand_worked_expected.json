@@ -1,0 +1,19 @@
+{
+  "description": "Shared hand-worked SPRS example (adversitydotdev/fathom tests/test_sprs.py::test_hand_worked_example). Six NOT MET NIST numbers with partial_credit IA.L2-3.5.3; score 88 of 110.",
+  "not_met_nist_numbers": ["3.1.1", "3.14.1", "3.3.2", "3.1.3", "3.13.11", "3.5.3"],
+  "partial_credit": ["IA.L2-3.5.3"],
+  "max_score": 110,
+  "score": 88,
+  "met": 104,
+  "not_met": 6,
+  "assessable": true,
+  "poam_eligible": false,
+  "poam_item_eligibility_by_practice": {
+    "AC.L2-3.1.1": false,
+    "SI.L2-3.14.1": false,
+    "AU.L2-3.3.2": false,
+    "AC.L2-3.1.3": true,
+    "SC.L2-3.13.11": false,
+    "IA.L2-3.5.3": false
+  }
+}

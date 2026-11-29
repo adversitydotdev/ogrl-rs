@@ -9,6 +9,7 @@ pub mod ids;
 pub mod merge;
 pub mod model;
 pub mod parameters;
+pub mod sprs;
 pub mod status;
 pub mod time;
 pub mod yaml;
