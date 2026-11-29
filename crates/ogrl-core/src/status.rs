@@ -29,12 +29,17 @@ pub const UNMAPPED: &str = "unmapped";
 pub struct ControlStatus {
     pub control_id: String,
     pub state: String,
+    /// Primary organization implementation under evaluation (lowest `id` among primary rows).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub implementation_id: Option<String>,
     #[serde(default)]
     pub failed: Vec<String>,
+    /// Organization-side implementation rows evaluated for this control (excludes provider halves).
     #[serde(default)]
     pub implementation_ids: Vec<String>,
+    /// Shared provider implementations inherited from included components (RFC 0001 §8).
+    #[serde(default)]
+    pub provider_half_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +91,10 @@ pub struct Evaluator<'a> {
     pub component_ids: Vec<String>,
     control_set: HashSet<String>,
     control_status_cache: HashMap<String, ControlStatus>,
+}
+
+fn row_is_provider(graph: &Graph, implementation: &Implementation) -> bool {
+    implementation.is_provider() || graph.is_provider(&implementation.id)
 }
 
 impl<'a> Evaluator<'a> {
@@ -165,7 +174,9 @@ impl<'a> Evaluator<'a> {
     // --- Implementations ----------------------------------------------------
 
     fn joins(&self, implementation: &Implementation, control_id: &str) -> bool {
-        if !(implementation.is_provider() && implementation.requirement_ref.is_some()) {
+        if !(row_is_provider(self.graph, implementation)
+            && implementation.requirement_ref.is_some())
+        {
             return false;
         }
         if implementation.control_ref.is_some() {
@@ -223,18 +234,23 @@ impl<'a> Evaluator<'a> {
             })
             .collect();
 
-        if let Some(&primary) = system_rows.first() {
-            let halves = inherited
+        if !system_rows.is_empty() {
+            let mut primaries = system_rows;
+            primaries.sort_by(|a, b| a.id.cmp(&b.id));
+            let halves: Vec<&'a Implementation> = inherited
                 .into_iter()
-                .filter(|i| i.is_provider() && i.responsibility == Responsibility::Shared)
+                .filter(|i| {
+                    row_is_provider(self.graph, i) && i.responsibility == Responsibility::Shared
+                })
                 .collect();
             return Evaluation {
-                implementations: vec![primary],
+                implementations: vec![primaries[0]],
                 provider_halves: halves,
             };
         }
         let mut combined: Vec<&'a Implementation> = overrides.into_values().collect();
         combined.extend(inherited);
+        combined.sort_by(|a, b| a.id.cmp(&b.id));
         Evaluation {
             implementations: combined,
             provider_halves: Vec::new(),
@@ -353,7 +369,7 @@ impl<'a> Evaluator<'a> {
                 for t in fulfilling {
                     failures.extend(self.passing(t, implementation));
                 }
-            } else if implementation.is_provider()
+            } else if row_is_provider(self.graph, implementation)
                 && matches!(
                     implementation.responsibility,
                     Responsibility::Provider | Responsibility::Subservice
@@ -390,7 +406,7 @@ impl<'a> Evaluator<'a> {
                 impl_row.status.as_str()
             ));
         }
-        if impl_row.is_provider()
+        if row_is_provider(self.graph, impl_row)
             && matches!(
                 impl_row.responsibility,
                 Responsibility::Shared | Responsibility::Customer
@@ -402,11 +418,8 @@ impl<'a> Evaluator<'a> {
                 impl_row.responsibility.as_str()
             ));
         }
-        if !impl_row.is_provider()
-            && matches!(
-                impl_row.responsibility,
-                Responsibility::Customer | Responsibility::Subservice
-            )
+        if !row_is_provider(self.graph, impl_row)
+            && impl_row.responsibility == Responsibility::Customer
         {
             failures.push(format!(
                 "{}: responsibility {} is not the organization's",
@@ -480,6 +493,7 @@ impl<'a> Evaluator<'a> {
                 implementation_id: None,
                 failed: vec![format!("control {control_id} is not loaded")],
                 implementation_ids: Vec::new(),
+                provider_half_ids: Vec::new(),
             };
         };
         let eval = self.under_evaluation(control_id);
@@ -491,11 +505,16 @@ impl<'a> Evaluator<'a> {
                 implementation_id: None,
                 failed: vec!["no implementation on the system or its components".to_string()],
                 implementation_ids: Vec::new(),
+                provider_half_ids: Vec::new(),
             };
         }
-        let primary = Some(rows[0].id.clone());
-        let all_ids: Vec<String> = rows.iter().map(|i| i.id.clone()).collect();
-        let mut failures: Vec<String> = rows
+        let mut sorted_rows = rows;
+        sorted_rows.sort_by(|a, b| a.id.cmp(&b.id));
+        let primary = sorted_rows.first().map(|i| i.id.clone());
+        let all_ids: Vec<String> = sorted_rows.iter().map(|i| i.id.clone()).collect();
+        let mut half_ids: Vec<String> = eval.provider_halves.iter().map(|h| h.id.clone()).collect();
+        half_ids.sort();
+        let mut failures: Vec<String> = sorted_rows
             .iter()
             .flat_map(|i| self.implementation_failures(control, i))
             .collect();
@@ -512,24 +531,27 @@ impl<'a> Evaluator<'a> {
                 implementation_id: primary,
                 failed: Vec::new(),
                 implementation_ids: all_ids,
+                provider_half_ids: half_ids,
             };
         }
-        if rows.iter().all(|i| self.waived(i)) {
+        if sorted_rows.iter().all(|i| self.waived(i)) {
             return ControlStatus {
                 control_id: control_id.to_string(),
                 state: WAIVED.to_string(),
                 implementation_id: primary,
                 failed: Vec::new(),
                 implementation_ids: all_ids,
+                provider_half_ids: half_ids,
             };
         }
-        if rows.iter().all(|i| Self::out_of_scope(i)) {
+        if sorted_rows.iter().all(|i| Self::out_of_scope(i)) {
             return ControlStatus {
                 control_id: control_id.to_string(),
                 state: OUT_OF_SCOPE.to_string(),
                 implementation_id: primary,
                 failed: Vec::new(),
                 implementation_ids: all_ids,
+                provider_half_ids: half_ids,
             };
         }
         failures.extend(halves);
@@ -539,6 +561,7 @@ impl<'a> Evaluator<'a> {
             implementation_id: primary,
             failed: failures,
             implementation_ids: all_ids,
+            provider_half_ids: half_ids,
         }
     }
 
@@ -759,7 +782,12 @@ pub fn summarize(graph: &Graph, program: &Program, at: DateTime<Utc>) -> Program
     let implementations: HashSet<&str> = status
         .controls
         .iter()
-        .flat_map(|c| c.implementation_ids.iter().map(String::as_str))
+        .flat_map(|c| {
+            c.implementation_ids
+                .iter()
+                .chain(c.provider_half_ids.iter())
+                .map(String::as_str)
+        })
         .collect();
 
     let mut failing_tests = 0;

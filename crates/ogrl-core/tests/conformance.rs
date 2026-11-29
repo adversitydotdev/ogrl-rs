@@ -102,10 +102,17 @@ fn library_fixture() -> Vec<OgrlObject> {
 }
 
 fn graph_with(extra: Vec<Value>) -> Graph {
+    graph_with_providers(extra, &[])
+}
+
+fn graph_with_providers(extra: Vec<Value>, bundle_provider_ids: &[&str]) -> Graph {
     let lib = library_fixture();
     let lib_ids: Vec<String> = lib.iter().map(|o| o.id().to_string()).collect();
     let mut objs = lib;
-    let mut prov_ids = Vec::new();
+    let mut prov_ids: Vec<String> = bundle_provider_ids
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect();
     for v in extra {
         let is_prov = v.get("origin").and_then(Value::as_str) == Some("provider");
         let obj = OgrlObject::from_value(v).unwrap();
@@ -114,6 +121,8 @@ fn graph_with(extra: Vec<Value>) -> Graph {
         }
         objs.push(obj);
     }
+    prov_ids.sort();
+    prov_ids.dedup();
     Graph::new(objs, lib_ids, prov_ids)
 }
 
@@ -212,6 +221,10 @@ fn shared_provider_half_requires_org_half_and_unexpired_provider_evidence() {
         .find(|c| c.control_id == C2)
         .unwrap();
     assert_eq!(c2.state, "met");
+    assert_eq!(
+        c2.provider_half_ids,
+        vec!["implementation--com.example.idp-ac-02"]
+    );
 
     extra.push(json!({
         "type": "evidence", "id": "evidence--com.example.old",
@@ -314,6 +327,184 @@ fn requirement_override_and_constraints_and_diff() {
         Utc.with_ymd_and_hms(2026, 11, 10, 0, 0, 0).unwrap(),
     );
     assert_eq!(diff.stale_reviews, vec!["mapping_review--com.acme.r1"]);
+}
+
+#[test]
+fn system_row_lists_provider_half_without_authored_origin() {
+    let provider_id = "implementation--com.example.idp-ac-02-bundle";
+    let org_id = "implementation--com.acme.ac-02-sys";
+    let mut extra = base_org();
+    extra.push(json!({
+        "type": "implementation", "id": provider_id,
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "component_ref": "component--com.example.idp",
+        "control_ref": C2, "status": "implemented", "responsibility": "shared",
+        "customer_responsibility": "Review guests."
+    }));
+    extra.push(json!({
+        "type": "implementation", "id": org_id,
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "system_ref": "system--com.acme.prod", "control_ref": C2,
+        "status": "implemented", "responsibility": "shared"
+    }));
+    extra.push(json!({
+        "type": "evidence", "id": "evidence--com.acme.review-sys",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "name": "Review", "method": "link",
+        "implementation_ref": org_id,
+        "valid_until": "2027-01-01"
+    }));
+    extra.push(json!({
+        "type": "evidence", "id": "evidence--com.example.half",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "name": "IdP half", "method": "link",
+        "implementation_ref": provider_id,
+        "valid_until": "2027-01-01"
+    }));
+    let at = Utc.with_ymd_and_hms(2026, 11, 9, 0, 0, 0).unwrap();
+    let g = graph_with_providers(extra, &[provider_id]);
+    let c2 = status::evaluate(&g, g.program("program--com.acme.p").unwrap(), at, None)
+        .controls
+        .into_iter()
+        .find(|c| c.control_id == C2)
+        .unwrap();
+    assert_eq!(c2.state, "met");
+    assert_eq!(c2.implementation_id.as_deref(), Some(org_id));
+    assert_eq!(c2.implementation_ids, vec![org_id.to_string()]);
+    assert_eq!(c2.provider_half_ids, vec![provider_id.to_string()]);
+
+    extra = base_org();
+    extra.push(json!({
+        "type": "implementation", "id": provider_id,
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "component_ref": "component--com.example.idp",
+        "control_ref": C2, "status": "implemented", "responsibility": "shared",
+        "customer_responsibility": "Review guests."
+    }));
+    extra.push(json!({
+        "type": "implementation", "id": org_id,
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "system_ref": "system--com.acme.prod", "control_ref": C2,
+        "status": "implemented", "responsibility": "shared"
+    }));
+    extra.push(json!({
+        "type": "evidence", "id": "evidence--com.acme.review-sys",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "name": "Review", "method": "link",
+        "implementation_ref": org_id,
+        "valid_until": "2027-01-01"
+    }));
+    extra.push(json!({
+        "type": "evidence", "id": "evidence--com.example.stale",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "name": "Stale half", "method": "link",
+        "implementation_ref": provider_id,
+        "valid_until": "2026-01-01"
+    }));
+    let g_gap = graph_with_providers(extra, &[provider_id]);
+    let c2_gap = status::evaluate(
+        &g_gap,
+        g_gap.program("program--com.acme.p").unwrap(),
+        at,
+        None,
+    )
+    .controls
+    .into_iter()
+    .find(|c| c.control_id == C2)
+    .unwrap();
+    assert_eq!(c2_gap.state, "gap");
+    assert!(
+        c2_gap
+            .failed
+            .iter()
+            .any(|f| f.contains("provider's half") && f.contains(provider_id))
+    );
+}
+
+#[test]
+fn organization_subservice_implementation_is_not_a_responsibility_gap() {
+    let party_id = "party--com.acme.msp";
+    let mut extra = base_org();
+    extra.push(json!({
+        "type": "party", "id": party_id,
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "name": "Managed SecOps", "kind": "organization"
+    }));
+    extra.push(json!({
+        "type": "implementation", "id": "implementation--com.acme.sub-ac-01",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "system_ref": "system--com.acme.prod", "control_ref": C1,
+        "status": "implemented", "responsibility": "subservice",
+        "subservice_ref": party_id
+    }));
+    extra.push(json!({
+        "type": "evidence", "id": "evidence--com.acme.sub-ev",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "name": "Delegation packet", "method": "link",
+        "implementation_ref": "implementation--com.acme.sub-ac-01",
+        "valid_until": "2027-01-01"
+    }));
+    let at = Utc.with_ymd_and_hms(2026, 11, 9, 0, 0, 0).unwrap();
+    let g = graph_with(extra);
+    let c1 = status::evaluate(&g, g.program("program--com.acme.p").unwrap(), at, None)
+        .controls
+        .into_iter()
+        .find(|c| c.control_id == C1)
+        .unwrap();
+    assert!(
+        !c1.failed
+            .iter()
+            .any(|f| f.contains("not the organization's")),
+        "subservice rows are delegated, not an org-responsibility failure: {:?}",
+        c1.failed
+    );
+}
+
+#[test]
+fn primary_implementation_id_is_lowest_among_component_rows() {
+    let comp_b = "component--com.example.logs";
+    let mut extra = base_org();
+    extra.push(json!({
+        "type": "component", "id": comp_b,
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "name": "Logs", "kind": "service"
+    }));
+    if let Some(system) = extra
+        .iter_mut()
+        .find(|v| v["id"] == "system--com.acme.prod")
+    {
+        system["component_refs"] = json!(["component--com.example.idp", comp_b]);
+    }
+    extra.push(json!({
+        "type": "implementation", "id": "implementation--com.acme.z-last",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "origin": "provider", "component_ref": comp_b,
+        "control_ref": C1, "status": "implemented", "responsibility": "provider"
+    }));
+    extra.push(json!({
+        "type": "implementation", "id": "implementation--com.acme.a-first",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "origin": "provider", "component_ref": "component--com.example.idp",
+        "control_ref": C1, "status": "implemented", "responsibility": "provider"
+    }));
+    let at = Utc.with_ymd_and_hms(2026, 11, 9, 0, 0, 0).unwrap();
+    let g = graph_with(extra);
+    let c1 = status::evaluate(&g, g.program("program--com.acme.p").unwrap(), at, None)
+        .controls
+        .into_iter()
+        .find(|c| c.control_id == C1)
+        .unwrap();
+    assert_eq!(
+        c1.implementation_id.as_deref(),
+        Some("implementation--com.acme.a-first")
+    );
+    assert_eq!(
+        c1.implementation_ids,
+        vec![
+            "implementation--com.acme.a-first",
+            "implementation--com.acme.z-last"
+        ]
+    );
 }
 
 #[test]
