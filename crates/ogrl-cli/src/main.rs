@@ -13,6 +13,7 @@ use ogrl_core::bundle::{
     BundleManifest, LoadedBundle, pack_exchange, read_directory, read_path, write_directory,
 };
 use ogrl_core::canonical::{canonical_json, projection_digest};
+use ogrl_core::check_policy_procedure_resources;
 use ogrl_core::constraints::{Diagnostic, Severity, StorageOrigin, check_graph_parallel};
 use ogrl_core::graph::Graph;
 use ogrl_core::merge::{merge_bundles as merge_bundle_paths, write_merge_output};
@@ -488,6 +489,7 @@ fn cmd_lint(
             .is_none_or(|id| target_ids.contains(id))
     });
     diagnostics.extend(graph_diags);
+    diagnostics.extend(check_policy_procedure_resources(&target));
 
     let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
     let error_count = diagnostics
