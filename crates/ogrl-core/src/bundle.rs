@@ -63,6 +63,8 @@ pub struct LoadedBundle {
     pub manifest: Option<BundleManifest>,
     pub objects: Vec<LoadedObject>,
     pub diagnostics: Vec<Diagnostic>,
+    /// Set for repository-form directory loads; unset for single objects and exchange form.
+    pub bundle_root: Option<PathBuf>,
 }
 
 impl LoadedBundle {
@@ -329,6 +331,7 @@ pub fn read_directory(
         manifest,
         objects,
         diagnostics,
+        bundle_root: Some(root.to_path_buf()),
     })
 }
 
@@ -497,6 +500,7 @@ fn read_exchange_value(
         manifest: Some(manifest),
         objects,
         diagnostics,
+        bundle_root: None,
     })
 }
 
@@ -529,6 +533,7 @@ pub fn read_path(
                     origin,
                 }],
                 diagnostics: Vec::new(),
+                bundle_root: None,
             })
         }
     } else {
