@@ -741,3 +741,229 @@ fn eval_marks_mixed_out_of_scope_when_row_reasons_differ() {
     assert_eq!(c1.state, "out_of_scope");
     assert_eq!(c1.out_of_scope_reason.as_deref(), Some("mixed"));
 }
+
+fn codes(c: &status::ControlStatus) -> Vec<&str> {
+    c.reasons.iter().map(|r| r.code.as_str()).collect()
+}
+
+#[test]
+fn eval_gap_reason_no_implementation() {
+    let g = graph_with(base_org());
+    let at = Utc.with_ymd_and_hms(2026, 11, 9, 0, 0, 0).unwrap();
+    let st = status::evaluate(&g, g.program("program--com.acme.p").unwrap(), at, None);
+    let c1 = st.controls.iter().find(|c| c.control_id == C1).unwrap();
+    assert_eq!(c1.state, "gap");
+    assert!(codes(c1).contains(&status::GAP_NO_IMPLEMENTATION));
+
+    let sum = status::summarize(&g, g.program("program--com.acme.p").unwrap(), at);
+    assert!(
+        sum.gap_by_reason
+            .get(status::GAP_NO_IMPLEMENTATION)
+            .copied()
+            .unwrap_or(0)
+            >= 2
+    );
+}
+
+#[test]
+fn eval_gap_reason_planned() {
+    let mut extra = base_org();
+    extra.push(json!({
+        "type": "implementation", "id": "implementation--com.acme.ac-01",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "system_ref": "system--com.acme.prod", "control_ref": C1,
+        "status": "planned", "responsibility": "provider"
+    }));
+    let g = graph_with(extra);
+    let at = Utc.with_ymd_and_hms(2026, 11, 9, 0, 0, 0).unwrap();
+    let c1 = status::evaluate(&g, g.program("program--com.acme.p").unwrap(), at, None)
+        .controls
+        .into_iter()
+        .find(|c| c.control_id == C1)
+        .unwrap();
+    assert!(codes(&c1).contains(&status::GAP_PLANNED));
+}
+
+#[test]
+fn eval_gap_reason_missing_test_result() {
+    let lib: Vec<OgrlObject> = library_fixture()
+        .into_iter()
+        .map(|o| {
+            if o.id() != LIB_TEST {
+                return o;
+            }
+            OgrlObject::from_value(json!({
+                "type": "test", "id": LIB_TEST, "spec_version": "0.1.0",
+                "created": STAMP, "modified": STAMP,
+                "name": "Unique IDs check", "control_ref": C1,
+                "method": "automated", "interval": "monthly", "required": true,
+                "run": { "runner": "ci" }
+            }))
+            .unwrap()
+        })
+        .collect();
+    let lib_ids: Vec<String> = lib.iter().map(|o| o.id().to_string()).collect();
+    let mut extra = base_org();
+    extra.push(json!({
+        "type": "implementation", "id": "implementation--com.acme.ac-01",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "system_ref": "system--com.acme.prod", "control_ref": C1,
+        "status": "implemented", "responsibility": "provider"
+    }));
+    let mut objs = lib;
+    for v in extra {
+        objs.push(OgrlObject::from_value(v).unwrap());
+    }
+    let g = Graph::new(objs, lib_ids, Vec::new());
+    let at = Utc.with_ymd_and_hms(2026, 11, 9, 0, 0, 0).unwrap();
+    let c1 = status::evaluate(&g, g.program("program--com.acme.p").unwrap(), at, None)
+        .controls
+        .into_iter()
+        .find(|c| c.control_id == C1)
+        .unwrap();
+    assert!(codes(&c1).contains(&status::GAP_MISSING_TEST_RESULT));
+}
+
+#[test]
+fn eval_gap_reason_failing_test() {
+    let mut extra = base_org();
+    extra.push(json!({
+        "type": "implementation", "id": "implementation--com.acme.ac-01",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "system_ref": "system--com.acme.prod", "control_ref": C1,
+        "status": "implemented", "responsibility": "provider"
+    }));
+    extra.push(json!({
+        "type": "result", "id": "result--com.acme.ac-01-fail",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "test_ref": LIB_TEST, "implementation_ref": "implementation--com.acme.ac-01",
+        "observed": "2026-11-08T00:00:00Z", "outcome": "fail"
+    }));
+    let g = graph_with(extra);
+    let at = Utc.with_ymd_and_hms(2026, 11, 9, 0, 0, 0).unwrap();
+    let c1 = status::evaluate(&g, g.program("program--com.acme.p").unwrap(), at, None)
+        .controls
+        .into_iter()
+        .find(|c| c.control_id == C1)
+        .unwrap();
+    assert!(codes(&c1).contains(&status::GAP_FAILING_TEST));
+}
+
+#[test]
+fn eval_gap_reason_no_evidence() {
+    let mut extra = base_org();
+    extra.push(json!({
+        "type": "implementation", "id": "implementation--com.acme.ac-02",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "system_ref": "system--com.acme.prod", "control_ref": C2,
+        "status": "implemented", "responsibility": "provider"
+    }));
+    let g = graph_with(extra);
+    let at = Utc.with_ymd_and_hms(2026, 11, 9, 0, 0, 0).unwrap();
+    let c2 = status::evaluate(&g, g.program("program--com.acme.p").unwrap(), at, None)
+        .controls
+        .into_iter()
+        .find(|c| c.control_id == C2)
+        .unwrap();
+    assert!(codes(&c2).contains(&status::GAP_NO_EVIDENCE));
+}
+
+#[test]
+fn eval_gap_reason_unresolved_parameter() {
+    let lib: Vec<OgrlObject> = library_fixture()
+        .into_iter()
+        .map(|o| {
+            if o.id() == C2 {
+                return OgrlObject::from_value(json!({
+                    "type": "control", "id": C2, "spec_version": "0.1.0",
+                    "created": STAMP, "modified": STAMP,
+                    "display_id": "OGRL-AC-02", "name": "Access review",
+                    "origin": "standard", "statement": "Review accounts {{ review_freq }}.",
+                    "objective": "Stale accounts removed."
+                }))
+                .unwrap();
+            }
+            o
+        })
+        .collect();
+    let lib_ids: Vec<String> = lib.iter().map(|o| o.id().to_string()).collect();
+    let mut extra = base_org();
+    extra.push(json!({
+        "type": "implementation", "id": "implementation--com.acme.ac-02",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "system_ref": "system--com.acme.prod", "control_ref": C2,
+        "status": "implemented", "responsibility": "provider"
+    }));
+    let mut objs = lib;
+    for v in extra {
+        objs.push(OgrlObject::from_value(v).unwrap());
+    }
+    let g = Graph::new(objs, lib_ids, Vec::new());
+    let at = Utc.with_ymd_and_hms(2026, 11, 9, 0, 0, 0).unwrap();
+    let c2 = status::evaluate(&g, g.program("program--com.acme.p").unwrap(), at, None)
+        .controls
+        .into_iter()
+        .find(|c| c.control_id == C2)
+        .unwrap();
+    assert!(codes(&c2).contains(&status::GAP_UNRESOLVED_PARAMETER));
+}
+
+#[test]
+fn eval_gap_reason_provider_half() {
+    let mut extra = base_org();
+    extra.push(json!({
+        "type": "implementation", "id": "implementation--com.example.idp-ac-02",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "origin": "provider", "component_ref": "component--com.example.idp",
+        "control_ref": C2, "status": "implemented", "responsibility": "shared",
+        "customer_responsibility": "Review guests."
+    }));
+    extra.push(json!({
+        "type": "implementation", "id": "implementation--com.acme.ac-02",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "system_ref": "system--com.acme.prod", "control_ref": C2,
+        "status": "implemented", "responsibility": "shared"
+    }));
+    extra.push(json!({
+        "type": "evidence", "id": "evidence--com.acme.review",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "name": "Review", "method": "link",
+        "implementation_ref": "implementation--com.acme.ac-02",
+        "valid_until": "2027-01-01"
+    }));
+    extra.push(json!({
+        "type": "evidence", "id": "evidence--com.example.old",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "name": "Old", "method": "link",
+        "implementation_ref": "implementation--com.example.idp-ac-02",
+        "valid_until": "2026-01-01"
+    }));
+    let g = graph_with(extra);
+    let at = Utc.with_ymd_and_hms(2026, 11, 9, 0, 0, 0).unwrap();
+    let c2 = status::evaluate(&g, g.program("program--com.acme.p").unwrap(), at, None)
+        .controls
+        .into_iter()
+        .find(|c| c.control_id == C2)
+        .unwrap();
+    assert!(codes(&c2).contains(&status::GAP_PROVIDER_HALF));
+}
+
+#[test]
+fn subservice_delegation_label_uses_party_name() {
+    let mut extra = base_org();
+    extra.push(json!({
+        "type": "party", "id": "party--com.vendor.idp",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "name": "Vendor IdP", "kind": "organization"
+    }));
+    extra.push(json!({
+        "type": "implementation", "id": "implementation--com.acme.ac-01",
+        "spec_version": "0.1.0", "created": STAMP, "modified": STAMP,
+        "origin": "organization", "component_ref": "component--com.example.idp",
+        "control_ref": C1, "status": "implemented",
+        "responsibility": "subservice", "subservice_ref": "party--com.vendor.idp"
+    }));
+    let g = graph_with(extra);
+    let label = status::subservice_delegation_label(&g, "implementation--com.acme.ac-01");
+    assert_eq!(label.as_deref(), Some("delegated to Vendor IdP"));
+}
