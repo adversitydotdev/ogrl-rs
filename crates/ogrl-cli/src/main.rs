@@ -15,6 +15,7 @@ use ogrl_core::bundle::{
 use ogrl_core::canonical::{canonical_json, projection_digest};
 use ogrl_core::constraints::{Diagnostic, Severity, StorageOrigin, check_graph_parallel};
 use ogrl_core::graph::Graph;
+use ogrl_core::merge::{merge_bundles as merge_bundle_paths, write_merge_output};
 use ogrl_core::model::{OgrlObject, SPEC_VERSION};
 use ogrl_core::status::{self, compare_revisions};
 use ogrl_core::time::{format_timestamp, parse_timestamp};
@@ -202,6 +203,18 @@ enum BundleCommands {
     },
     /// Compute the deterministic RFC 8785 SHA-256 projection digest of a bundle or directory.
     Digest { path: PathBuf },
+    /// Merge bundles by object `id`, deduplicating identical objects (RFC 0002 §7).
+    Merge {
+        /// Input repository directories or exchange bundles, merged in order.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Output repository-form directory.
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Optional standard-library directory or bundle; provider `library` pins must match it.
+        #[arg(long)]
+        library: Option<PathBuf>,
+    },
 }
 
 #[derive(Subcommand)]
@@ -881,6 +894,35 @@ fn cmd_bundle(action: BundleCommands) -> Result<ExitCode, String> {
                 read_path(&path, ParseOptions::default(), None).map_err(|e| e.to_string())?;
             let objects: Vec<OgrlObject> = loaded.objects.into_iter().map(|lo| lo.object).collect();
             println!("{}", projection_digest(&objects));
+            Ok(ExitCode::SUCCESS)
+        }
+        BundleCommands::Merge {
+            inputs,
+            out,
+            library,
+        } => {
+            let paths: Vec<&Path> = inputs.iter().map(PathBuf::as_path).collect();
+            let report = merge_bundle_paths(&paths, library.as_deref(), ParseOptions::default())
+                .map_err(|e| e.to_string())?;
+            write_merge_output(&report, &out).map_err(|e| e.to_string())?;
+            let digest = projection_digest(report.objects.iter());
+            println!(
+                "merged {} object(s) into {} ({})",
+                report.objects.len(),
+                out.display(),
+                digest
+            );
+            for stats in &report.input_stats {
+                println!(
+                    "  {}: contributed {} ({} deduplicated)",
+                    stats.path.display(),
+                    stats.contributed,
+                    stats.deduplicated
+                );
+            }
+            if !report.deduplicated_ids.is_empty() {
+                println!("  deduplicated ids: {}", report.deduplicated_ids.join(", "));
+            }
             Ok(ExitCode::SUCCESS)
         }
     }
