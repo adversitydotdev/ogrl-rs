@@ -16,7 +16,7 @@ use ogrl_core::canonical::{canonical_json, projection_digest};
 use ogrl_core::constraints::{Diagnostic, Severity, StorageOrigin, check_graph_parallel};
 use ogrl_core::graph::Graph;
 use ogrl_core::merge::{merge_bundles as merge_bundle_paths, write_merge_output};
-use ogrl_core::model::{OgrlObject, SPEC_VERSION};
+use ogrl_core::model::{OgrlObject, Responsibility, SPEC_VERSION};
 use ogrl_core::status::{self, compare_revisions};
 use ogrl_core::time::{format_timestamp, parse_timestamp};
 use ogrl_core::yaml::{self, ParseOptions};
@@ -990,6 +990,43 @@ fn resolve_program<'a>(
     }
 }
 
+fn party_display(graph: &Graph, subservice_ref: &str) -> String {
+    graph
+        .party(subservice_ref)
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| subservice_ref.to_string())
+}
+
+fn print_control_status(graph: &Graph, c: &status::ControlStatus) {
+    println!("  [{}] {}", c.state, c.control_id);
+    if let Some(primary) = &c.implementation_id {
+        println!("      primary: {primary}");
+    }
+    for id in &c.implementation_ids {
+        if c.implementation_id.as_deref() == Some(id.as_str()) {
+            continue;
+        }
+        println!("      implementation: {id}");
+    }
+    for id in &c.provider_half_ids {
+        println!("      provider's half: {id}");
+    }
+    for id in &c.implementation_ids {
+        if let Some(imp) = graph.implementation(id) {
+            if imp.responsibility == Responsibility::Subservice
+                && !imp.is_provider()
+                && imp.subservice_ref.is_some()
+            {
+                let party = party_display(graph, imp.subservice_ref.as_deref().unwrap());
+                println!("      delegated to {party}");
+            }
+        }
+    }
+    for f in &c.failed {
+        println!("      - {f}");
+    }
+}
+
 fn resolve_at(at: Option<&str>) -> Result<DateTime<Utc>, String> {
     match at {
         Some(s) => parse_timestamp(s).map_err(|e| e.to_string()),
@@ -1052,10 +1089,7 @@ fn cmd_eval(
             println!("At: {}", format_timestamp(&st.at));
             println!("\nControls ({}):", st.controls.len());
             for c in &st.controls {
-                println!("  [{}] {}", c.state, c.control_id);
-                for f in &c.failed {
-                    println!("      - {f}");
-                }
+                print_control_status(&graph, c);
             }
             println!("\nRequirements ({}):", st.requirements.len());
             for r in &st.requirements {
