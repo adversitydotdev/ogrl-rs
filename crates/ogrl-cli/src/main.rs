@@ -22,6 +22,7 @@ use ogrl_core::rules::{self, RuleLoadError, RuleOutcomeKind};
 use ogrl_core::status::{self, compare_revisions};
 use ogrl_core::time::{format_timestamp, parse_timestamp};
 use ogrl_core::yaml::{self, ParseOptions};
+use ogrl_core::{SnapshotOptions, build_snapshot_tar_gz, collect_snapshot_diagnostics};
 use ogrl_oscal::{
     ImportOptions, SP800_171A_CSV_URL, build_srm_table, import_catalog_bytes,
     import_component_definition, index_only, nist_catalogs, render_oscal_package, render_srm_bytes,
@@ -227,6 +228,17 @@ enum BundleCommands {
         /// Optional standard-library directory or bundle; provider `library` pins must match it.
         #[arg(long)]
         library: Option<PathBuf>,
+    },
+    /// Pack a repository-form directory into a deterministic tar.gz with document bodies (RFC 0002 section 8).
+    Snapshot {
+        /// Repository-form bundle directory.
+        dir: PathBuf,
+        /// Output tar.gz path.
+        #[arg(short, long)]
+        out: PathBuf,
+        /// Allow unrendered `{{ ` placeholders outside control statement/objective fields.
+        #[arg(long)]
+        allow_placeholders: bool,
     },
 }
 
@@ -1013,7 +1025,73 @@ fn cmd_bundle(action: BundleCommands) -> Result<ExitCode, String> {
             }
             Ok(ExitCode::SUCCESS)
         }
+        BundleCommands::Snapshot {
+            dir,
+            out,
+            allow_placeholders,
+        } => cmd_bundle_snapshot(&dir, &out, allow_placeholders),
     }
+}
+
+fn cmd_bundle_snapshot(
+    dir: &Path,
+    out: &Path,
+    allow_placeholders: bool,
+) -> Result<ExitCode, String> {
+    let loaded = read_directory(dir, ParseOptions::default(), None).map_err(|e| e.to_string())?;
+    if !loaded.diagnostics.is_empty() {
+        return Err(format!(
+            "refusing to snapshot: {} parse/schema error(s) in {}",
+            loaded.diagnostics.len(),
+            dir.display()
+        ));
+    }
+
+    let options = SnapshotOptions { allow_placeholders };
+    let diagnostics = collect_snapshot_diagnostics(&loaded, options);
+    let error_count = diagnostics
+        .iter()
+        .filter(|d| d.severity == Severity::Error)
+        .count();
+    for d in &diagnostics {
+        let loc = match (&d.file, d.line, d.col) {
+            (Some(f), Some(l), Some(c)) => format!("{}:{l}:{c}", f.display()),
+            (Some(f), Some(l), None) => format!("{}:{l}", f.display()),
+            (Some(f), None, _) => format!("{}", f.display()),
+            _ => d.object_id.clone().unwrap_or_else(|| "<input>".into()),
+        };
+        let ptr = if d.pointer.is_empty() {
+            String::new()
+        } else {
+            format!(" [{}]", d.pointer)
+        };
+        let level = match d.severity {
+            Severity::Error => "error",
+            Severity::Warning => "warning",
+        };
+        eprintln!("{loc}: {level}[{}]{ptr}: {}", d.code, d.detail);
+    }
+    if error_count > 0 {
+        return Err(format!(
+            "refusing to snapshot: {error_count} error(s) in {}",
+            dir.display()
+        ));
+    }
+
+    let bytes = build_snapshot_tar_gz(&loaded).map_err(|e| e.to_string())?;
+    if let Some(parent) = out.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+    }
+    fs::write(out, bytes).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!(
+        "snapshot {} -> {} ({} object(s))",
+        dir.display(),
+        out.display(),
+        loaded.objects.len()
+    );
+    Ok(ExitCode::SUCCESS)
 }
 
 // --- rule eval --------------------------------------------------------------

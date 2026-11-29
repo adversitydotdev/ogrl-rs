@@ -268,6 +268,18 @@ fn check_procedure(
     check_document(out, root, &p.id, p.status, p.resource.as_ref(), file, spans);
 }
 
+/// Read policy or procedure document bytes (`.body` beside the object, then relative `resource.uri`).
+pub fn read_document_bytes(
+    root: &Path,
+    object_id: &str,
+    resource: Option<&Resource>,
+) -> Option<Vec<u8>> {
+    match resolve_content_path(root, object_id, resource) {
+        ResolvedContent::Path(path) => fs::read(path).ok(),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

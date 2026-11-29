@@ -12,6 +12,7 @@ pub mod model;
 pub mod parameters;
 pub mod resources;
 pub mod rules;
+pub mod snapshot;
 pub mod sprs;
 pub mod status;
 pub mod time;
@@ -30,3 +31,4 @@ pub use rules::{
     RuleLoadError, RuleOutcome, RuleOutcomeKind, RuleSubject, SNAPSHOT_MEDIA_TYPE,
     SnapshotDocument, evaluate_rule, parse_snapshot,
 };
+pub use snapshot::{SnapshotOptions, build_snapshot_tar_gz, collect_snapshot_diagnostics};
