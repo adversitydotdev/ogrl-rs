@@ -77,7 +77,10 @@ pub fn render_ssp(graph: &Graph, program: &Program, at: DateTime<Utc>) -> Vec<Re
         }
         for party in sys.parties.as_deref().unwrap_or(&[]) {
             let suffix = match &party.authorization {
-                Some(auth) => format!(", authorization {} until {}", auth.identifier, auth.expires),
+                Some(auth) => match auth.expires {
+                    Some(exp) => format!(", authorization {} until {}", auth.identifier, exp),
+                    None => format!(", authorization {}", auth.identifier),
+                },
                 None => String::new(),
             };
             lines.push(format!(
