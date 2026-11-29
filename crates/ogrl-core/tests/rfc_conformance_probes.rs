@@ -69,6 +69,11 @@ fn accepts_spec_version_0_2_0_objects() {
 }
 
 #[test]
+fn accepts_spec_version_0_3_0_objects() {
+    assert!(readable_spec_version("0.3.0"));
+}
+
+#[test]
 fn rule_runner_requires_assert_or_aggregate_and_valid_source() {
     let bad_source = OgrlObject::from_value(json!({
         "type": "test", "id": "test--com.acme.t1", "spec_version": "0.1.0",

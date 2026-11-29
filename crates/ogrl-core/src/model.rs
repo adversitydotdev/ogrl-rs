@@ -14,11 +14,11 @@ use crate::time::{serde_opt_timestamp, serde_timestamp};
 pub const SPEC_VERSION: &str = "0.2.0";
 
 /// `major.minor` language revisions this reader implements (RFC 0001 §6.2).
-pub const READABLE_SPEC_MAJOR_MINOR: &[&str] = &["0.1", "0.2"];
+pub const READABLE_SPEC_MAJOR_MINOR: &[&str] = &["0.1", "0.2", "0.3"];
 
 /// Human-readable list of accepted `spec_version` families for diagnostics.
 pub fn readable_spec_version_label() -> &'static str {
-    "0.1.x or 0.2.x"
+    "0.1.x, 0.2.x, or 0.3.x"
 }
 
 /// Parse `major.minor.patch` when present and well-formed.
@@ -702,7 +702,10 @@ pub struct InformationType {
 pub struct Authorization {
     pub identifier: String,
     pub authorized: NaiveDate,
-    pub expires: NaiveDate,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires: Option<NaiveDate>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review_by: Option<NaiveDate>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -1461,7 +1464,8 @@ mod spec_version_tests {
         assert!(readable_spec_version("0.1.99"));
         assert!(readable_spec_version("0.2.0"));
         assert!(readable_spec_version("0.2.3"));
-        assert!(!readable_spec_version("0.3.0"));
+        assert!(readable_spec_version("0.3.0"));
+        assert!(readable_spec_version("0.3.1"));
         assert!(!readable_spec_version("1.0.0"));
         assert!(!readable_spec_version("0.2"));
         assert!(!readable_spec_version("0.2.0.0"));

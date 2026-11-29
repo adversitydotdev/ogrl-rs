@@ -9,9 +9,9 @@ use crate::baselines::{self, EffectiveBaseline};
 use crate::graph::{Graph, leaf_units, units_reached};
 use crate::ids;
 use crate::model::{
-    Control, Determination, Evidence, Finding, Implementation, ImplementationStatus, Mapping,
-    MappingReviewStatus, Outcome, Program, Relationship, Responsibility, ReviewStatus, RiskStatus,
-    Test, TestMethod,
+    Authorization, Control, Determination, Evidence, Finding, Implementation, ImplementationStatus,
+    Mapping, MappingReviewStatus, Outcome, Program, Relationship, Responsibility, ReviewStatus,
+    RiskStatus, SystemPartyRole, Test, TestMethod,
 };
 use crate::parameters::unresolved;
 use crate::time::{freshness_days, on_or_after, serde_timestamp};
@@ -72,7 +72,22 @@ pub struct ProgramSummary {
     pub open_risks: usize,
     pub expiring_evidence: usize,
     pub expiring_exceptions: usize,
+    pub authorization_alerts: usize,
     pub open_findings: usize,
+}
+
+/// Calendar date is within the RFC 0001 §8 alert horizon (on or before evaluation date + 30 days).
+pub fn date_in_alert_horizon(day: NaiveDate, horizon: NaiveDate) -> bool {
+    day <= horizon
+}
+
+/// Leveraged-authorization alert per RFC 0001 §8 when `review_by` or `expires` is overdue or due soon.
+pub fn authorization_alert(auth: &Authorization, horizon: NaiveDate) -> bool {
+    auth.review_by
+        .is_some_and(|d| date_in_alert_horizon(d, horizon))
+        || auth
+            .expires
+            .is_some_and(|d| date_in_alert_horizon(d, horizon))
 }
 
 #[derive(Debug, Clone)]
@@ -836,14 +851,27 @@ pub fn summarize(graph: &Graph, program: &Program, at: DateTime<Utc>) -> Program
         .iter()
         .flat_map(|&id| graph.evidence_for_implementation(id))
         .filter(|e| {
-            evaluator.evidence_valid(Some(e)) && e.valid_until.is_some_and(|vu| vu <= horizon)
+            !e.is_revoked()
+                && e.is_complete()
+                && e.valid_until
+                    .is_some_and(|vu| date_in_alert_horizon(vu, horizon))
         })
         .count();
 
     let expiring_exceptions = implementations
         .iter()
         .flat_map(|&id| graph.exceptions_for_implementation(id))
-        .filter(|e| e.expires >= evaluator.date && e.expires <= horizon)
+        .filter(|e| date_in_alert_horizon(e.expires, horizon))
+        .count();
+
+    let authorization_alerts = graph
+        .system(&program.system_ref)
+        .and_then(|s| s.parties.as_deref())
+        .unwrap_or(&[])
+        .iter()
+        .filter(|p| p.role == SystemPartyRole::Subservice)
+        .filter_map(|p| p.authorization.as_ref())
+        .filter(|auth| authorization_alert(auth, horizon))
         .count();
 
     let open_findings = findings_in_force(graph, &program.system_ref, at)
@@ -860,6 +888,7 @@ pub fn summarize(graph: &Graph, program: &Program, at: DateTime<Utc>) -> Program
         open_risks,
         expiring_evidence,
         expiring_exceptions,
+        authorization_alerts,
         open_findings,
     }
 }

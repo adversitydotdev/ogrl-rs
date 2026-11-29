@@ -1069,11 +1069,12 @@ fn cmd_eval(
                     sum.requirements.get("gap").copied().unwrap_or(0),
                 );
                 println!(
-                    "Alerts:       failing_tests={} open_risks={} expiring_evidence={} expiring_exceptions={} open_findings={}",
+                    "Alerts:       failing_tests={} open_risks={} expiring_evidence={} expiring_exceptions={} authorization_alerts={} open_findings={}",
                     sum.failing_tests,
                     sum.open_risks,
                     sum.expiring_evidence,
                     sum.expiring_exceptions,
+                    sum.authorization_alerts,
                     sum.open_findings,
                 );
             }
