@@ -68,6 +68,9 @@ enum Commands {
         /// Allow fmt to drop comments it would not keep (header comments are still kept).
         #[arg(long)]
         drop_comments: bool,
+        /// Omit per-file lines; print only the summary.
+        #[arg(long)]
+        quiet: bool,
     },
     /// Import upstream OSCAL catalogs or component definitions into OGRL objects.
     Import {
@@ -387,7 +390,8 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             path,
             check,
             drop_comments,
-        } => cmd_fmt(&path, check, drop_comments),
+            quiet,
+        } => cmd_fmt(&path, check, drop_comments, quiet),
         Commands::Import { target } => cmd_import(target),
         Commands::Bundle { action } => cmd_bundle(action),
         Commands::Eval {
@@ -595,7 +599,24 @@ fn to_sarif(diagnostics: &[Diagnostic]) -> Value {
 
 // --- fmt --------------------------------------------------------------------
 
-fn cmd_fmt(path: &Path, check_only: bool, drop_comments: bool) -> Result<ExitCode, String> {
+fn fmt_path_for_display(root: &Path, file: &Path) -> String {
+    if root.is_file() {
+        root.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| file.display().to_string())
+    } else {
+        file.strip_prefix(root)
+            .map(|rel| rel.display().to_string())
+            .unwrap_or_else(|_| file.display().to_string())
+    }
+}
+
+fn cmd_fmt(
+    path: &Path,
+    check_only: bool,
+    drop_comments: bool,
+    quiet: bool,
+) -> Result<ExitCode, String> {
     let start = Instant::now();
     let files: Vec<PathBuf> = if path.is_file() {
         vec![path.to_path_buf()]
@@ -672,15 +693,19 @@ fn cmd_fmt(path: &Path, check_only: bool, drop_comments: bool) -> Result<ExitCod
     }
 
     if check_only {
-        for (file, result) in &refused {
-            println!(
-                "would drop {} comment(s) in {}",
-                result.dropped.len(),
-                file.display()
-            );
+        if !quiet {
+            for (file, result) in &refused {
+                println!(
+                    "would drop {} comment(s) in {}",
+                    result.dropped.len(),
+                    fmt_path_for_display(path, file)
+                );
+            }
         }
-        for f in &changed_files {
-            println!("would reformat {}", f.display());
+        if !quiet {
+            for f in &changed_files {
+                println!("would reformat {}", fmt_path_for_display(path, f));
+            }
         }
         if refused.is_empty() && changed_files.is_empty() {
             println!(
@@ -714,6 +739,11 @@ fn cmd_fmt(path: &Path, check_only: bool, drop_comments: bool) -> Result<ExitCod
         );
         Ok(ExitCode::FAILURE)
     } else {
+        if !quiet {
+            for f in &changed_files {
+                println!("formatted {}", fmt_path_for_display(path, f));
+            }
+        }
         println!(
             "formatted {} of {} file(s) in {:.1}ms",
             changed_files.len(),

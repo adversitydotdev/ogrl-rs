@@ -76,13 +76,67 @@ fn fmt_check_reports_would_reformat_without_dropping() {
         .unwrap();
     assert!(!check.status.success());
     let stdout = String::from_utf8_lossy(&check.stdout);
-    assert!(stdout.contains("would reformat"), "{stdout}");
+    assert!(stdout.contains("would reformat impl.yaml"), "{stdout}");
     assert!(!stdout.contains("would drop"), "{stdout}");
     // File is unchanged in check mode.
     assert_eq!(
         fs::read_to_string(dir.path().join("impl.yaml")).unwrap(),
         IMPL
     );
+}
+
+#[test]
+fn fmt_lists_changed_paths_then_summary() {
+    let dir = TempDir::new().unwrap();
+    write_file(dir.path(), "impl.yaml", IMPL);
+
+    let out = ogrl()
+        .args(["fmt", dir.path().to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("formatted impl.yaml\n"), "{stdout}");
+    assert!(stdout.contains("formatted 1 of 1 file(s)"), "{stdout}");
+}
+
+#[test]
+fn fmt_quiet_omits_per_file_lines() {
+    let dir = TempDir::new().unwrap();
+    write_file(dir.path(), "impl.yaml", IMPL);
+
+    let out = ogrl()
+        .args(["fmt", "--quiet", dir.path().to_str().unwrap()])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("formatted impl.yaml"), "{stdout}");
+    assert!(stdout.contains("formatted 1 of 1 file(s)"), "{stdout}");
+}
+
+#[test]
+fn fmt_check_quiet_omits_would_reformat_lines() {
+    let dir = TempDir::new().unwrap();
+    write_file(dir.path(), "impl.yaml", IMPL);
+    let check = ogrl()
+        .args([
+            "fmt",
+            "--check",
+            "--quiet",
+            dir.path().join("impl.yaml").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert!(!check.status.success());
+    let stdout = String::from_utf8_lossy(&check.stdout);
+    assert!(!stdout.contains("would reformat"), "{stdout}");
+    let stderr = String::from_utf8_lossy(&check.stderr);
+    assert!(stderr.contains("need formatting"), "{stderr}");
 }
 
 #[test]
