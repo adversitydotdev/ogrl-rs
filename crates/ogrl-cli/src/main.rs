@@ -1176,7 +1176,14 @@ fn party_display(graph: &Graph, subservice_ref: &str) -> String {
 }
 
 fn print_control_status(graph: &Graph, c: &status::ControlStatus) {
-    println!("  [{}] {}", c.state, c.control_id);
+    match &c.out_of_scope_reason {
+        Some(reason) if c.state == "out_of_scope" => {
+            println!("  [{}] {} ({reason})", c.state, c.control_id);
+        }
+        _ => {
+            println!("  [{}] {}", c.state, c.control_id);
+        }
+    }
     if let Some(primary) = &c.implementation_id {
         println!("      primary: {primary}");
     }
@@ -1239,6 +1246,24 @@ fn cmd_eval(
                     sum.controls.get("waived").copied().unwrap_or(0),
                     sum.controls.get("out_of_scope").copied().unwrap_or(0),
                 );
+                if sum.controls.get("out_of_scope").copied().unwrap_or(0) > 0 {
+                    println!(
+                        "Out of scope: not_applicable={} org_customer={} org_subservice={} mixed={}",
+                        sum.out_of_scope_reasons
+                            .get("not_applicable")
+                            .copied()
+                            .unwrap_or(0),
+                        sum.out_of_scope_reasons
+                            .get("org_customer")
+                            .copied()
+                            .unwrap_or(0),
+                        sum.out_of_scope_reasons
+                            .get("org_subservice")
+                            .copied()
+                            .unwrap_or(0),
+                        sum.out_of_scope_reasons.get("mixed").copied().unwrap_or(0),
+                    );
+                }
                 println!(
                     "Requirements: covered={} contribution={} unmapped={} gap={}",
                     sum.requirements.get("covered").copied().unwrap_or(0),
