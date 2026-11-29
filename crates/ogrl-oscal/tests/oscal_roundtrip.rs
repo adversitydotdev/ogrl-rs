@@ -375,3 +375,93 @@ fn component_definition_import_and_oscal_json_xml_render() {
     let ssp_files = render_ssp(&g, prog, at);
     assert_eq!(ssp_files.len(), 2);
 }
+
+#[test]
+fn organization_component_provider_exports_sp_system_not_inherited() {
+    let out53 = import_catalog_bytes(
+        FIXTURE_53.as_bytes(),
+        &ImportOptions {
+            framework_id: "nist-sp-800-53-r5".into(),
+            name: Some("NIST SP 800-53 Revision 5".into()),
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+
+    let stamp = "2026-11-08T00:00:00Z";
+    let comp_id = "component--com.acme.org-policy";
+    let mut all_objs: Vec<OgrlObject> = vec![OgrlObject::Framework(out53.framework)];
+    all_objs.extend(
+        out53
+            .requirements
+            .into_iter()
+            .map(|(_, r)| OgrlObject::Requirement(r)),
+    );
+    all_objs.extend(out53.mappings.into_iter().map(OgrlObject::Mapping));
+    let lib_ids: Vec<String> = all_objs.iter().map(|o| o.id().to_string()).collect();
+
+    for extra in [
+        json!({
+            "type": "control", "id": "control--ogrl-ac-org", "spec_version": "0.1.0",
+            "created": stamp, "modified": stamp, "origin": "standard",
+            "name": "Account Management", "statement": "Manage accounts.", "objective": "Managed."
+        }),
+        json!({
+            "type": "mapping", "id": "mapping--ogrl-ac-org_to_nist-sp-800-53-r5-ac-2",
+            "spec_version": "0.1.0", "created": stamp, "modified": stamp,
+            "source_ref": "control--ogrl-ac-org",
+            "target_ref": "requirement--nist-sp-800-53-r5-ac-2",
+            "relationship": "equal-to", "review_status": "reviewed"
+        }),
+        json!({
+            "type": "component", "id": comp_id, "spec_version": "0.1.0",
+            "created": stamp, "modified": stamp, "name": "Account Policy",
+            "kind": "procedure"
+        }),
+        json!({
+            "type": "baseline", "id": "baseline--com.acme.b-org", "spec_version": "0.1.0",
+            "created": stamp, "modified": stamp, "name": "B",
+            "framework_refs": ["framework--nist-sp-800-53-r5"],
+            "control_refs": ["control--ogrl-ac-org"]
+        }),
+        json!({
+            "type": "system", "id": "system--com.acme.s-org", "spec_version": "0.1.0",
+            "created": stamp, "modified": stamp, "name": "App",
+            "component_refs": [comp_id]
+        }),
+        json!({
+            "type": "program", "id": "program--com.acme.p-org", "spec_version": "0.1.0",
+            "created": stamp, "modified": stamp, "name": "Program",
+            "system_ref": "system--com.acme.s-org", "baseline_ref": "baseline--com.acme.b-org"
+        }),
+        json!({
+            "type": "implementation", "id": "implementation--com.acme.org-ac-2", "spec_version": "0.1.0",
+            "created": stamp, "modified": stamp,
+            "component_ref": comp_id, "control_ref": "control--ogrl-ac-org",
+            "status": "implemented", "responsibility": "provider", "origin": "organization",
+            "narrative": "Corporate account management policy."
+        }),
+    ] {
+        all_objs.push(OgrlObject::from_value(extra).unwrap());
+    }
+
+    let g = Graph::new(all_objs, lib_ids, vec![]);
+    let prog = g.program("program--com.acme.p-org").unwrap();
+    let at = Utc.with_ymd_and_hms(2026, 11, 9, 0, 0, 0).unwrap();
+    let files = render_oscal_package(&g, prog, "framework--nist-sp-800-53-r5", at, false).unwrap();
+    let cd: Value = serde_json::from_slice(
+        &files
+            .iter()
+            .find(|f| f.name == "component-definition.json")
+            .unwrap()
+            .content,
+    )
+    .unwrap();
+    let origination = cd["component-definition"]["components"][0]["control-implementations"][0]
+        ["implemented-requirements"][0]["props"][0]["value"]
+        .as_str()
+        .unwrap();
+    assert_eq!(origination, "sp-system");
+    assert_ne!(origination, "inherited");
+}
