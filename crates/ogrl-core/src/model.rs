@@ -11,7 +11,7 @@ use crate::ids;
 use crate::time::{serde_opt_timestamp, serde_timestamp};
 
 /// The OGRL specification revision this toolchain primarily emits (RFC 0001 header).
-pub const SPEC_VERSION: &str = "0.2.0";
+pub const SPEC_VERSION: &str = "0.3.0";
 
 /// `major.minor` language revisions this reader implements (RFC 0001 §6.2).
 pub const READABLE_SPEC_MAJOR_MINOR: &[&str] = &["0.1", "0.2", "0.3"];
