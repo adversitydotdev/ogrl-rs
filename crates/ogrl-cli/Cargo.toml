@@ -22,6 +22,9 @@ ureq.workspace = true
 walkdir.workspace = true
 
 [dev-dependencies]
+flate2.workspace = true
+ogrl-core = { path = "../ogrl-core" }
+tar.workspace = true
 tempfile = "3"
 
 [lints]
