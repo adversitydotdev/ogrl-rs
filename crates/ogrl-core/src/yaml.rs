@@ -562,7 +562,7 @@ fn write_kv(
             if should_use_block(s, indent + key_fmt.len() + 2) {
                 write_prose(out, indent, &key_fmt, s, &trail);
             } else {
-                let _ = writeln!(out, "{pad}{key_fmt}: {}{trail}", yaml_scalar(s));
+                let _ = writeln!(out, "{pad}{key_fmt}: {}{trail}", yaml_scalar_at(pointer, s));
             }
         }
         Value::Bool(b) => {
@@ -649,8 +649,11 @@ fn write_seq(
                                 write_prose_inline_first(out, indent + 2, &key_fmt, s, &trail);
                             }
                             Value::String(s) => {
-                                let _ =
-                                    writeln!(out, "{pad}- {key_fmt}: {}{trail}", yaml_scalar(s));
+                                let _ = writeln!(
+                                    out,
+                                    "{pad}- {key_fmt}: {}{trail}",
+                                    yaml_scalar_at(&child, s)
+                                );
                             }
                             Value::Bool(b) => {
                                 let _ = writeln!(out, "{pad}- {key_fmt}: {b}{trail}");
@@ -694,7 +697,7 @@ fn write_seq(
                 }
             }
             Value::String(s) => {
-                let _ = writeln!(out, "{pad}- {}{item_trail}", yaml_scalar(s));
+                let _ = writeln!(out, "{pad}- {}{item_trail}", yaml_scalar_at(&item_ptr, s));
             }
             Value::Bool(b) => {
                 let _ = writeln!(out, "{pad}- {b}{item_trail}");
@@ -722,7 +725,7 @@ fn write_value(
     comments: Option<&CommentBook>,
 ) {
     match val {
-        Value::String(s) => out.push_str(&yaml_scalar(s)),
+        Value::String(s) => out.push_str(&yaml_scalar_at(pointer, s)),
         Value::Bool(b) => {
             let _ = write!(out, "{b}");
         }
@@ -782,6 +785,19 @@ pub fn yaml_scalar(s: &str) -> String {
     } else {
         s.to_string()
     }
+}
+
+/// Like [`yaml_scalar`], but always double-quotes digest hex values at `/digest/value`.
+fn yaml_scalar_at(pointer: &str, s: &str) -> String {
+    if must_quote_digest_value(pointer) {
+        serde_json::to_string(s).unwrap()
+    } else {
+        yaml_scalar(s)
+    }
+}
+
+fn must_quote_digest_value(pointer: &str) -> bool {
+    pointer.ends_with("/digest/value")
 }
 
 fn needs_quote(s: &str) -> bool {
@@ -1096,5 +1112,30 @@ mod tests {
         assert!(!dropped.formatted.contains("# mid"));
         assert!(!dropped.formatted.contains("# trailing"));
         assert_eq!(dropped.dropped.len(), 2);
+    }
+
+    #[test]
+    fn format_quotes_bare_hex_digest_values() {
+        let hex = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789";
+        let bare = format!(
+            "type: policy\nid: policy--com.example.p\nspec_version: \"0.1.0\"\n\
+             created: \"2026-11-08T00:00:00Z\"\nmodified: \"2026-11-08T00:00:00Z\"\n\
+             name: Example\nstatus: adopted\nresource:\n  digest:\n    algorithm: sha-256\n    value: {hex}\n"
+        );
+        let quoted = format!(
+            "type: policy\nid: policy--com.example.p\nspec_version: \"0.1.0\"\n\
+             created: \"2026-11-08T00:00:00Z\"\nmodified: \"2026-11-08T00:00:00Z\"\n\
+             name: Example\nstatus: adopted\nresource:\n  digest:\n    algorithm: sha-256\n    value: \"{hex}\"\n"
+        );
+        let from_bare = format_source(&bare, false).unwrap();
+        let from_quoted = format_source(&quoted, false).unwrap();
+        assert!(
+            from_bare.formatted.contains(&format!("value: \"{hex}\"")),
+            "formatted:\n{}",
+            from_bare.formatted
+        );
+        assert_eq!(from_bare.formatted, from_quoted.formatted);
+        let twice = format_source(&from_bare.formatted, false).unwrap();
+        assert_eq!(twice.formatted, from_bare.formatted);
     }
 }
