@@ -16,6 +16,7 @@ use ogrl_core::bundle::{LoadedBundle, read_directory, read_exchange, read_path};
 use ogrl_core::canonical::{
     canonical_json as core_canonical_json, projection_digest as core_digest,
 };
+use ogrl_core::check_policy_procedure_resources;
 use ogrl_core::constraints::{StorageOrigin, check, check_graph_parallel};
 use ogrl_core::graph::Graph;
 use ogrl_core::model::OgrlObject;
@@ -483,6 +484,7 @@ fn lint_path_json(
                 .is_none_or(|id| target_ids.contains(id))
         });
         diagnostics.extend(graph_diags);
+        diagnostics.extend(check_policy_procedure_resources(&target));
 
         let out = json!({
             "ok": diagnostics.is_empty(),

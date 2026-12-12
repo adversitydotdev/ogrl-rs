@@ -10,6 +10,7 @@ pub mod ids;
 pub mod merge;
 pub mod model;
 pub mod parameters;
+pub mod resources;
 pub mod rules;
 pub mod sprs;
 pub mod status;
@@ -24,6 +25,7 @@ pub use model::{
     ObjectType, OgrlObject, SPEC_VERSION, readable_spec_version, readable_spec_version_label,
     spec_is_0_2,
 };
+pub use resources::check_policy_procedure_resources;
 pub use rules::{
     RuleLoadError, RuleOutcome, RuleOutcomeKind, RuleSubject, SNAPSHOT_MEDIA_TYPE,
     SnapshotDocument, evaluate_rule, parse_snapshot,
