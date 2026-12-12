@@ -174,6 +174,8 @@ def test_graph_constraints_eval_diff_and_renders() -> None:
     summary = graph.summarize("program--com.acme.p1", at)
     assert summary["controls"]["met"] == 1
     assert summary["requirements"]["covered"] == 1
+    assert "gap_by_reason" in summary
+    assert status["controls"][0].get("reasons", []) == []
 
     # OSCAL 6-doc JSON + XML render
     oscal_files = graph.render_oscal("program--com.acme.p1", fw_id, at, include_xml=True)

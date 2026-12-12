@@ -25,9 +25,25 @@ pub const OOS_ORG_CUSTOMER: &str = "org_customer";
 pub const OOS_ORG_SUBSERVICE: &str = "org_subservice";
 pub const OOS_MIXED: &str = "mixed";
 
+pub const GAP_NO_IMPLEMENTATION: &str = "no-implementation";
+pub const GAP_PLANNED: &str = "planned";
+pub const GAP_FAILING_TEST: &str = "failing-test";
+pub const GAP_MISSING_TEST_RESULT: &str = "missing-test-result";
+pub const GAP_NO_EVIDENCE: &str = "no-evidence";
+pub const GAP_UNRESOLVED_PARAMETER: &str = "unresolved-parameter";
+pub const GAP_PROVIDER_HALF: &str = "provider-half";
+
 pub const COVERED: &str = "covered";
 pub const CONTRIBUTION: &str = "contribution";
 pub const UNMAPPED: &str = "unmapped";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ControlGapReason {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub implementation_id: Option<String>,
+    pub code: String,
+    pub detail: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ControlStatus {
@@ -38,6 +54,9 @@ pub struct ControlStatus {
     pub implementation_id: Option<String>,
     #[serde(default)]
     pub failed: Vec<String>,
+    /// RFC 0001 §8 gap reason codes for each entry in `failed` when `state` is `gap`.
+    #[serde(default)]
+    pub reasons: Vec<ControlGapReason>,
     /// Organization-side implementation rows evaluated for this control (excludes provider halves).
     #[serde(default)]
     pub implementation_ids: Vec<String>,
@@ -86,6 +105,9 @@ pub struct ProgramSummary {
     /// `not_applicable`, `org_customer`, `org_subservice`, and `mixed`.
     #[serde(default)]
     pub out_of_scope_reasons: BTreeMap<String, usize>,
+    /// Counts of structured gap reasons across gap controls (RFC 0001 §8).
+    #[serde(default)]
+    pub gap_by_reason: BTreeMap<String, usize>,
 }
 
 /// Calendar date is within the RFC 0001 §8 alert horizon (on or before evaluation date + 30 days).
@@ -122,6 +144,102 @@ pub struct Evaluator<'a> {
 
 fn row_is_provider(graph: &Graph, implementation: &Implementation) -> bool {
     implementation.is_provider() || graph.is_provider(&implementation.id)
+}
+
+fn gap_reason_code(detail: &str) -> &'static str {
+    if detail.starts_with("no implementation on") {
+        return GAP_NO_IMPLEMENTATION;
+    }
+    if detail.starts_with("control ") && detail.ends_with("is not loaded") {
+        return GAP_NO_IMPLEMENTATION;
+    }
+    if detail.starts_with("provider's half") {
+        return GAP_PROVIDER_HALF;
+    }
+    if detail.contains("organization's implementation is missing") {
+        return GAP_NO_IMPLEMENTATION;
+    }
+    if detail.contains(": status is planned") {
+        return GAP_PLANNED;
+    }
+    if detail.contains(": parameter ") && detail.contains(" has no value") {
+        return GAP_UNRESOLVED_PARAMETER;
+    }
+    if detail.contains(" has no result for ") {
+        return GAP_MISSING_TEST_RESULT;
+    }
+    if detail.contains("has no unexpired evidence")
+        || (detail.contains("evidence ") && detail.contains("is expired, revoked, or incomplete"))
+        || (detail.contains(": evidence ") && detail.contains(" has expired"))
+    {
+        return GAP_NO_EVIDENCE;
+    }
+    if detail.contains("current result")
+        && (detail.contains(" is fail") || detail.contains(" is error"))
+    {
+        return GAP_FAILING_TEST;
+    }
+    if detail.contains("is no longer valid")
+        || detail.contains("is older than its")
+        || detail.contains("no methodology has been defined")
+    {
+        return GAP_FAILING_TEST;
+    }
+    if detail.contains(": status is ") {
+        return GAP_PLANNED;
+    }
+    GAP_FAILING_TEST
+}
+
+fn gap_reason_implementation_id(detail: &str, code: &str) -> Option<String> {
+    if code == GAP_NO_IMPLEMENTATION
+        && (detail.starts_with("no implementation on") || detail.starts_with("control "))
+    {
+        return None;
+    }
+    if code == GAP_PROVIDER_HALF {
+        let rest = detail.strip_prefix("provider's half ")?;
+        let id = rest.split(':').next()?.trim();
+        return Some(id.to_string());
+    }
+    if let Some((head, _)) = detail.split_once(": ") {
+        if !head.starts_with("test ") {
+            return Some(head.to_string());
+        }
+    }
+    if let Some(idx) = detail.rfind(" for ") {
+        return Some(detail[idx + 5..].to_string());
+    }
+    None
+}
+
+/// Map legacy `failed` detail strings to RFC 0001 §8 reason codes.
+pub fn gap_reasons_for_failures(failed: &[String]) -> Vec<ControlGapReason> {
+    failed
+        .iter()
+        .map(|detail| {
+            let code = gap_reason_code(detail);
+            ControlGapReason {
+                implementation_id: gap_reason_implementation_id(detail, code),
+                code: code.to_string(),
+                detail: detail.clone(),
+            }
+        })
+        .collect()
+}
+
+/// Human label for an organization subservice row (`delegated to <party>`).
+pub fn subservice_delegation_label(graph: &Graph, implementation_id: &str) -> Option<String> {
+    let row = graph.implementation(implementation_id)?;
+    if row.responsibility != Responsibility::Subservice {
+        return None;
+    }
+    let party_id = row.subservice_ref.as_deref()?;
+    let label = graph
+        .party(party_id)
+        .map(|p| p.name.clone())
+        .unwrap_or_else(|| party_id.to_string());
+    Some(format!("delegated to {label}"))
 }
 
 impl<'a> Evaluator<'a> {
@@ -540,11 +658,13 @@ impl<'a> Evaluator<'a> {
 
     fn compute_control(&self, control_id: &str) -> ControlStatus {
         let Some(control) = self.graph.control(control_id) else {
+            let failed = vec![format!("control {control_id} is not loaded")];
             return ControlStatus {
                 control_id: control_id.to_string(),
                 state: GAP.to_string(),
                 implementation_id: None,
-                failed: vec![format!("control {control_id} is not loaded")],
+                failed: failed.clone(),
+                reasons: gap_reasons_for_failures(&failed),
                 implementation_ids: Vec::new(),
                 provider_half_ids: Vec::new(),
                 out_of_scope_reason: None,
@@ -553,11 +673,13 @@ impl<'a> Evaluator<'a> {
         let eval = self.under_evaluation(control_id);
         let rows = eval.implementations;
         if rows.is_empty() {
+            let failed = vec!["no implementation on the system or its components".to_string()];
             return ControlStatus {
                 control_id: control_id.to_string(),
                 state: GAP.to_string(),
                 implementation_id: None,
-                failed: vec!["no implementation on the system or its components".to_string()],
+                failed: failed.clone(),
+                reasons: gap_reasons_for_failures(&failed),
                 implementation_ids: Vec::new(),
                 provider_half_ids: Vec::new(),
                 out_of_scope_reason: None,
@@ -585,6 +707,7 @@ impl<'a> Evaluator<'a> {
                 state: MET.to_string(),
                 implementation_id: primary,
                 failed: Vec::new(),
+                reasons: Vec::new(),
                 implementation_ids: all_ids,
                 provider_half_ids: half_ids,
                 out_of_scope_reason: None,
@@ -596,6 +719,7 @@ impl<'a> Evaluator<'a> {
                 state: WAIVED.to_string(),
                 implementation_id: primary,
                 failed: Vec::new(),
+                reasons: Vec::new(),
                 implementation_ids: all_ids,
                 provider_half_ids: half_ids,
                 out_of_scope_reason: None,
@@ -607,17 +731,20 @@ impl<'a> Evaluator<'a> {
                 state: OUT_OF_SCOPE.to_string(),
                 implementation_id: primary,
                 failed: Vec::new(),
+                reasons: Vec::new(),
                 implementation_ids: all_ids,
                 provider_half_ids: half_ids,
                 out_of_scope_reason: Some(Self::combined_out_of_scope_reason(&sorted_rows)),
             };
         }
         failures.extend(halves);
+        let reasons = gap_reasons_for_failures(&failures);
         ControlStatus {
             control_id: control_id.to_string(),
             state: GAP.to_string(),
             implementation_id: primary,
             failed: failures,
+            reasons,
             implementation_ids: all_ids,
             provider_half_ids: half_ids,
             out_of_scope_reason: None,
@@ -829,11 +956,30 @@ pub fn summarize(graph: &Graph, program: &Program, at: DateTime<Utc>) -> Program
     ]
     .into_iter()
     .collect();
+    let gap_reason_codes = [
+        GAP_NO_IMPLEMENTATION,
+        GAP_PLANNED,
+        GAP_FAILING_TEST,
+        GAP_MISSING_TEST_RESULT,
+        GAP_NO_EVIDENCE,
+        GAP_UNRESOLVED_PARAMETER,
+        GAP_PROVIDER_HALF,
+    ];
+    let mut gap_by_reason: BTreeMap<String, usize> = gap_reason_codes
+        .iter()
+        .map(|c| ((*c).to_string(), 0))
+        .collect();
+
     for c in &status.controls {
         *control_counts.entry(c.state.clone()).or_insert(0) += 1;
         if c.state == OUT_OF_SCOPE {
             if let Some(reason) = &c.out_of_scope_reason {
                 *oos_reasons.entry(reason.clone()).or_insert(0) += 1;
+            }
+        }
+        if c.state == GAP {
+            for r in &c.reasons {
+                *gap_by_reason.entry(r.code.clone()).or_insert(0) += 1;
             }
         }
     }
@@ -948,6 +1094,7 @@ pub fn summarize(graph: &Graph, program: &Program, at: DateTime<Utc>) -> Program
         authorization_alerts,
         open_findings,
         out_of_scope_reasons: oos_reasons,
+        gap_by_reason,
     }
 }
 

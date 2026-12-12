@@ -101,6 +101,9 @@ enum Commands {
         /// Emit the readiness summary counts instead of per-control/requirement detail.
         #[arg(long)]
         summary: bool,
+        /// Print RFC 0001 §8 gap reason codes per primary implementation.
+        #[arg(long)]
+        explain: bool,
         /// Output format.
         #[arg(long, value_enum, default_value_t = OutputFormat::Text)]
         format: OutputFormat,
@@ -401,6 +404,7 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             at,
             framework,
             summary,
+            explain,
             format,
         } => cmd_eval(
             &path,
@@ -408,8 +412,11 @@ fn run(cli: Cli) -> Result<ExitCode, String> {
             program.as_deref(),
             at.as_deref(),
             framework.as_deref(),
-            summary,
-            format,
+            EvalPrintOptions {
+                summary,
+                explain,
+                format,
+            },
         ),
         Commands::Diff {
             before,
@@ -1108,6 +1115,13 @@ fn cmd_rule_eval(
 
 // --- eval -------------------------------------------------------------------
 
+#[derive(Clone, Copy)]
+struct EvalPrintOptions {
+    summary: bool,
+    explain: bool,
+    format: OutputFormat,
+}
+
 fn load_combined_graph(path: &Path, library: Option<&Path>) -> Result<Graph, String> {
     let opts = ParseOptions::default();
     let main_bundle = read_path(path, opts, None).map_err(|e| e.to_string())?;
@@ -1219,22 +1233,67 @@ fn resolve_at(at: Option<&str>) -> Result<DateTime<Utc>, String> {
     }
 }
 
+fn out_of_scope_line(graph: &Graph, c: &status::ControlStatus) -> String {
+    if c.state != status::OUT_OF_SCOPE {
+        return format!("  [{}] {}", c.state, c.control_id);
+    }
+    let reason = c.out_of_scope_reason.as_deref().unwrap_or("unknown");
+    if reason == status::OOS_ORG_SUBSERVICE {
+        if let Some(impl_id) = c.implementation_id.as_deref() {
+            if let Some(label) = status::subservice_delegation_label(graph, impl_id) {
+                return format!("  [{}] {} ({label})", c.state, c.control_id);
+            }
+        }
+    }
+    format!("  [{}] {} ({reason})", c.state, c.control_id)
+}
+
+fn print_eval_explain(
+    program: &ogrl_core::model::Program,
+    graph: &Graph,
+    st: &status::ProgramStatus,
+) {
+    println!("Program: {} ({})", program.name, program.id);
+    println!("At: {}", format_timestamp(&st.at));
+    println!("\nGap reasons:");
+    for c in &st.controls {
+        if c.state != status::GAP {
+            continue;
+        }
+        let primary = c
+            .implementation_id
+            .as_deref()
+            .unwrap_or("(no primary implementation)");
+        println!("  {} primary={primary}", c.control_id);
+        for r in &c.reasons {
+            let impl_id = r.implementation_id.as_deref().unwrap_or(primary);
+            println!("    [{impl_id}] {}: {}", r.code, r.detail);
+        }
+    }
+    println!("\nOut of scope:");
+    for c in &st.controls {
+        if c.state != status::OUT_OF_SCOPE {
+            continue;
+        }
+        println!("{}", out_of_scope_line(graph, c));
+    }
+}
+
 fn cmd_eval(
     path: &Path,
     library: Option<&Path>,
     program_id: Option<&str>,
     at: Option<&str>,
     framework: Option<&str>,
-    summary: bool,
-    format: OutputFormat,
+    print: EvalPrintOptions,
 ) -> Result<ExitCode, String> {
     let graph = load_combined_graph(path, library)?;
     let program = resolve_program(&graph, program_id)?;
     let instant = resolve_at(at)?;
 
-    if summary {
+    if print.summary {
         let sum = status::summarize(&graph, program, instant);
-        match format {
+        match print.format {
             OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&sum).unwrap()),
             OutputFormat::Text => {
                 println!("Program: {} ({})", program.name, program.id);
@@ -1264,6 +1323,39 @@ fn cmd_eval(
                         sum.out_of_scope_reasons.get("mixed").copied().unwrap_or(0),
                     );
                 }
+                if sum.controls.get("gap").copied().unwrap_or(0) > 0 {
+                    println!(
+                        "Gap reasons: no-implementation={} planned={} failing-test={} missing-test-result={} no-evidence={} unresolved-parameter={} provider-half={}",
+                        sum.gap_by_reason
+                            .get(status::GAP_NO_IMPLEMENTATION)
+                            .copied()
+                            .unwrap_or(0),
+                        sum.gap_by_reason
+                            .get(status::GAP_PLANNED)
+                            .copied()
+                            .unwrap_or(0),
+                        sum.gap_by_reason
+                            .get(status::GAP_FAILING_TEST)
+                            .copied()
+                            .unwrap_or(0),
+                        sum.gap_by_reason
+                            .get(status::GAP_MISSING_TEST_RESULT)
+                            .copied()
+                            .unwrap_or(0),
+                        sum.gap_by_reason
+                            .get(status::GAP_NO_EVIDENCE)
+                            .copied()
+                            .unwrap_or(0),
+                        sum.gap_by_reason
+                            .get(status::GAP_UNRESOLVED_PARAMETER)
+                            .copied()
+                            .unwrap_or(0),
+                        sum.gap_by_reason
+                            .get(status::GAP_PROVIDER_HALF)
+                            .copied()
+                            .unwrap_or(0),
+                    );
+                }
                 println!(
                     "Requirements: covered={} contribution={} unmapped={} gap={}",
                     sum.requirements.get("covered").copied().unwrap_or(0),
@@ -1286,14 +1378,28 @@ fn cmd_eval(
     }
 
     let st = status::evaluate(&graph, program, instant, framework);
-    match format {
+    if print.explain {
+        match print.format {
+            OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&st).unwrap()),
+            OutputFormat::Text => print_eval_explain(program, &graph, &st),
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
+    match print.format {
         OutputFormat::Json => println!("{}", serde_json::to_string_pretty(&st).unwrap()),
         OutputFormat::Text => {
             println!("Program: {} ({})", program.name, program.id);
             println!("At: {}", format_timestamp(&st.at));
             println!("\nControls ({}):", st.controls.len());
             for c in &st.controls {
-                print_control_status(&graph, c);
+                if c.state == status::OUT_OF_SCOPE {
+                    println!("{}", out_of_scope_line(&graph, c));
+                } else {
+                    print_control_status(&graph, c);
+                    for r in &c.reasons {
+                        println!("      - [{}] {}", r.code, r.detail);
+                    }
+                }
             }
             println!("\nRequirements ({}):", st.requirements.len());
             for r in &st.requirements {
