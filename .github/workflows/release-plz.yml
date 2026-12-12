@@ -1,0 +1,58 @@
+name: Release-plz
+
+on:
+  push:
+    branches: [main]
+
+# Permissions are granted per job (least privilege).
+
+jobs:
+  release-plz-pr:
+    name: Release PR
+    if: github.repository == 'adversitydotdev/ogrl-rs'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    concurrency:
+      group: release-plz-pr-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Run release-plz
+        uses: release-plz/action@v0.5
+        with:
+          command: release-pr
+        env:
+          # PAT recommended so CI runs on the release PR (default GITHUB_TOKEN suppresses PR workflows).
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
+
+  release-plz-release:
+    name: Release (tag)
+    if: github.repository == 'adversitydotdev/ogrl-rs'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Run release-plz
+        uses: release-plz/action@v0.5
+        with:
+          command: release
+        env:
+          # Tags must be pushed with a user/app token or `.github/workflows/release.yml` will not run
+          # (GitHub blocks workflows triggered by the default GITHUB_TOKEN).
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN || secrets.GITHUB_TOKEN }}
