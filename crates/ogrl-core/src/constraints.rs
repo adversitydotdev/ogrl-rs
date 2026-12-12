@@ -31,6 +31,8 @@ pub const W_ORG_CUSTOMER: &str = "W_ORG_CUSTOMER";
 /// Organization row uses `responsibility: subservice` on a component the
 /// organization appears to operate (no `component.party_ref`).
 pub const W_ORG_SUBSERVICE: &str = "W_ORG_SUBSERVICE";
+/// Implementation `external_references` entry with no `description` (RFC 0001 envelope).
+pub const REFERENCE_WITHOUT_DESCRIPTION: &str = "reference-without-description";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -792,7 +794,27 @@ fn system_has_customer_party(system: &System) -> bool {
         .is_some_and(|parties| parties.iter().any(|p| p.role == SystemPartyRole::Customer))
 }
 
+fn external_reference_description_missing(description: Option<&str>) -> bool {
+    description.is_none_or(|d| d.trim().is_empty())
+}
+
+fn check_implementation_external_references(c: &mut Checker<'_>, i: &Implementation) {
+    let Some(refs) = i.external_references.as_deref() else {
+        return;
+    };
+    for (idx, reference) in refs.iter().enumerate() {
+        if external_reference_description_missing(reference.description.as_deref()) {
+            c.warn_code(
+                format!("/external_references/{idx}/description"),
+                "each external_references entry on an implementation should state in description what claim the citation supports (supports: or provenance: prefixes per RFC 0001)",
+                Some(REFERENCE_WITHOUT_DESCRIPTION),
+            );
+        }
+    }
+}
+
 fn check_implementation(c: &mut Checker<'_>, i: &Implementation) {
+    check_implementation_external_references(c, i);
     if i.system_ref.is_none() && i.component_ref.is_none() {
         c.fail(
             "/system_ref",
