@@ -1,0 +1,27 @@
+[workspace]
+git_only = true
+release_always = false
+git_tag_enable = false
+git_release_enable = false
+changelog_path = "CHANGELOG.md"
+repo_url = "https://github.com/adversitydotdev/ogrl-rs"
+
+# Single workspace version (Cargo.toml [workspace.package].version) for all crates.
+[[package]]
+name = "ogrl-core"
+version_group = "ogrl"
+
+[[package]]
+name = "ogrl-oscal"
+version_group = "ogrl"
+
+[[package]]
+name = "ogrl-cli"
+version_group = "ogrl"
+git_tag_enable = true
+git_tag_name = "v{{ version }}"
+
+[[package]]
+name = "ogrl-py"
+version_group = "ogrl"
+semver_check = false
