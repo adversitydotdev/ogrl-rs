@@ -856,15 +856,17 @@ dependencies = [
 
 [[package]]
 name = "ogrl-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "chrono",
  "clap",
+ "flate2",
  "ogrl-core",
  "ogrl-oscal",
  "rayon",
  "serde",
  "serde_json",
+ "tar",
  "tempfile",
  "ureq",
  "walkdir",
@@ -872,7 +874,7 @@ dependencies = [
 
 [[package]]
 name = "ogrl-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cel",
  "chrono",
@@ -893,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "ogrl-oscal"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "chrono",
  "csv",
@@ -911,7 +913,7 @@ dependencies = [
 
 [[package]]
 name = "ogrl-py"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "chrono",
  "ogrl-core",
