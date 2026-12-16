@@ -856,7 +856,7 @@ dependencies = [
 
 [[package]]
 name = "ogrl-cli"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "chrono",
  "clap",
@@ -874,7 +874,7 @@ dependencies = [
 
 [[package]]
 name = "ogrl-core"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "cel",
  "chrono",
@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "ogrl-oscal"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "chrono",
  "csv",
@@ -913,7 +913,7 @@ dependencies = [
 
 [[package]]
 name = "ogrl-py"
-version = "0.4.2"
+version = "0.4.3"
 dependencies = [
  "chrono",
  "ogrl-core",
