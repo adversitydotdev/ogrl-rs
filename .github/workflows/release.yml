@@ -42,16 +42,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            target: aarch64-apple-darwin
-            archive: tar.gz
-            bin: ogrl
-            smoke_test: true
-          - os: macos-15
-            target: x86_64-apple-darwin
-            archive: tar.gz
-            bin: ogrl
-            smoke_test: false
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             archive: tar.gz
@@ -109,12 +99,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
-            target: aarch64-apple-darwin
-            manylinux: auto
-          - os: macos-15
-            target: x86_64-apple-darwin
-            manylinux: auto
           - os: ubuntu-latest
             target: x86_64
             manylinux: 2_28
@@ -145,9 +129,70 @@ jobs:
           name: wheels-${{ matrix.os }}-${{ matrix.target }}
           path: crates/ogrl-py/dist/*.whl
 
+  # Serial macOS release builds: four parallel macos-15 jobs routinely lose the runner queue
+  # race to CI during release-plz merges (jobs cancel after ~15m with no steps).
+  build-macos:
+    name: macOS CLI & wheels
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Build ogrl CLI (aarch64-apple-darwin)
+        run: cargo build --release --locked --bin ogrl --target aarch64-apple-darwin
+      - name: Smoke test aarch64 CLI
+        run: target/aarch64-apple-darwin/release/ogrl --version
+      - name: Package aarch64 CLI
+        run: |
+          mkdir -p dist
+          tar -czf dist/ogrl-aarch64-apple-darwin.tar.gz \
+            -C target/aarch64-apple-darwin/release ogrl
+      - name: Build ogrl CLI (x86_64-apple-darwin)
+        run: cargo build --release --locked --bin ogrl --target x86_64-apple-darwin
+      - name: Package x86_64 CLI
+        run: |
+          mkdir -p dist
+          tar -czf dist/ogrl-x86_64-apple-darwin.tar.gz \
+            -C target/x86_64-apple-darwin/release ogrl
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: crates/ogrl-py
+          target: aarch64-apple-darwin
+          args: --release --locked --out dist
+          manylinux: auto
+      - uses: PyO3/maturin-action@v1
+        with:
+          working-directory: crates/ogrl-py
+          target: x86_64-apple-darwin
+          args: --release --locked --out dist
+          manylinux: auto
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-aarch64-apple-darwin
+          path: dist/ogrl-aarch64-apple-darwin.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cli-x86_64-apple-darwin
+          path: dist/ogrl-x86_64-apple-darwin.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-macos-15-aarch64-apple-darwin
+          path: crates/ogrl-py/dist/*aarch64*.whl
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-macos-15-x86_64-apple-darwin
+          path: crates/ogrl-py/dist/*x86_64*.whl
+
   publish:
     name: Publish GitHub Release
-    needs: [verify, build-cli, build-wheels]
+    needs: [verify, build-cli, build-wheels, build-macos]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
