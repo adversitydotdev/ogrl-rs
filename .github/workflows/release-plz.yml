@@ -9,6 +9,9 @@ on:
 jobs:
   release-plz-pr:
     name: Release PR
+    # git_only mode: the PR job must see the tag the release job just pushed,
+    # otherwise it re-proposes the version that was just released.
+    needs: release-plz-release
     if: github.repository == 'adversitydotdev/ogrl-rs'
     runs-on: ubuntu-latest
     permissions:

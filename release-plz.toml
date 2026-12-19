@@ -5,6 +5,11 @@ git_tag_enable = false
 git_release_enable = false
 changelog_path = "CHANGELOG.md"
 repo_url = "https://github.com/adversitydotdev/ogrl-rs"
+# git_only finds the last release by git_tag_name. All crates share one version,
+# so they must all look up the single v{{ version }} tag (only ogrl-cli creates it).
+# Without this, ogrl-core/oscal/py look for ogrl-core-v* tags that never exist,
+# are always "unreleased", and release-plz opens a new bump PR after every merge.
+git_tag_name = "v{{ version }}"
 
 # Single workspace version (Cargo.toml [workspace.package].version) for all crates.
 [[package]]
@@ -19,7 +24,6 @@ version_group = "ogrl"
 name = "ogrl-cli"
 version_group = "ogrl"
 git_tag_enable = true
-git_tag_name = "v{{ version }}"
 
 [[package]]
 name = "ogrl-py"
